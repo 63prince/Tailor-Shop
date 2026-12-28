@@ -69,6 +69,8 @@ function itemSummaryText(it) {
   return it.measurement ? `${it.part}: ${it.measurement}` : (it.part || "-");
 }
 
+const getOrderPhotos = (o) => (o?.items || []).filter((it) => Boolean(it?.photo));
+
 const normalizeSnapshot = (p) => ({
   settings: { ...DEFAULT_SETTINGS, ...(p?.settings || {}) },
   customers: Array.isArray(p?.customers) ? p.customers : [],
@@ -89,7 +91,7 @@ const emptyShopState = () => normalizeSnapshot({});
 function App() {
   const myDeviceId = useMemo(() => getDeviceId(), []);
 
-  // Auth & Cloud Sync State
+  // Auth & Cloud Sync
   const [session, setSession] = useState(undefined);
   const [authEmail, setAuthEmail] = useState("");
   const [authPassword, setAuthPassword] = useState("");
@@ -123,10 +125,14 @@ function App() {
   const [detailTab, setDetailTab] = useState("orders");
   const [receiptOrderId, setReceiptOrderId] = useState(null);
   const [previewDesign, setPreviewDesign] = useState(null);
+  const [photoPreview, setPhotoPreview] = useState(null);
   const [brokenImgIds, setBrokenImgIds] = useState({});
   const [toast, setToast] = useState("");
   const fileInputRef = useRef(null);
   const catalogFileRef = useRef(null);
+  const measureInputRef = useRef(null);
+  const itemCameraRef = useRef(null);
+  const itemGalleryRef = useRef(null);
 
   // Customer Form
   const [editingCustomerId, setEditingCustomerId] = useState(null);
@@ -149,14 +155,14 @@ function App() {
   const [catGenderFilter, setCatGenderFilter] = useState("All");
   const [catCategoryFilter, setCatCategoryFilter] = useState("All");
 
-  // Order Builder (per-garment, per-part independent naap map!)
+  // Order Builder (chip layout + per-garment independent naap & fabric photo)
   const [obCustomerId, setObCustomerId] = useState("");
   const [obGender, setObGender] = useState("All");
   const [obGarmentId, setObGarmentId] = useState(GARMENTS[0].id);
+  const [obPart, setObPart] = useState(GARMENTS[0].parts[0]);
   const [obPartMeasures, setObPartMeasures] = useState({});
-    const [obPart, setObPart] = useState(GARMENTS[0].parts[0]);
-  const measureInputRef = useRef(null);
-
+  const [obItemPhotos, setObItemPhotos] = useState({});
+  const [obItemFabricNotes, setObItemFabricNotes] = useState({});
   const [obQty, setObQty] = useState("1");
   const [obPrice, setObPrice] = useState(String(GARMENTS[0].defaultPrice));
   const [obItems, setObItems] = useState([]);
@@ -188,7 +194,7 @@ function App() {
   useEffect(() => { latestShopRef.current = { settings, customers, orders, payments, catalog, nextOrderNo }; }, [settings, customers, orders, payments, catalog, nextOrderNo]);
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(""), 3000); return () => clearTimeout(t); }, [toast]);
   useEffect(() => {
-    const onKeyDown = (e) => { if (e.key === "Escape") { setReceiptOrderId(null); setPreviewDesign(null); } };
+    const onKeyDown = (e) => { if (e.key === "Escape") { setReceiptOrderId(null); setPreviewDesign(null); setPhotoPreview(null); } };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
@@ -200,7 +206,8 @@ function App() {
     lastSavedJsonRef.current = serializeShopData(empty);
     setSettings(empty.settings); setCustomers(empty.customers); setOrders(empty.orders); setPayments(empty.payments); setCatalog(empty.catalog); setNextOrderNo(empty.nextOrderNo);
     setDevices([]); setDeviceBlocked(null); setLocalCandidate(null); setCloudReady(false); cloudReadyRef.current = false;
-    setSyncState("idle"); setSelectedCustomerId(null); setReceiptOrderId(null); setPreviewDesign(null); setTab("dashboard"); setObItems([]); setObPartMeasures({}); setBrokenImgIds({});
+    setSyncState("idle"); setSelectedCustomerId(null); setReceiptOrderId(null); setPreviewDesign(null); setPhotoPreview(null);
+    setTab("dashboard"); setObItems([]); setObPartMeasures({}); setObItemPhotos({}); setObItemFabricNotes({}); setBrokenImgIds({});
   }, []);
 
   const applyShopSnapshot = useCallback((snap) => {
@@ -306,7 +313,7 @@ function App() {
     return () => window.removeEventListener("focus", handleFocus);
   }, [session, cloudReady, deviceBlocked, loadCloudData]);
 
-  // Single Login Action (No public signup!)
+  // Auth & Sync Actions
   const handleLogin = async (e) => {
     e.preventDefault(); setAuthError(""); setAuthBusy(true);
     try {
@@ -442,9 +449,12 @@ function App() {
       setCustomers((prev) => prev.map((c) => (c.id === editingCustomerId ? { ...c, name: cName.trim(), phone: cPhone.trim(), address: cAddress.trim(), notes: cNotes.trim() } : c)));
       showToast("Customer updated");
     } else {
-      setCustomers((prev) => [{ id: makeId("cust"), name: cName.trim(), phone: cPhone.trim(), address: cAddress.trim(), notes: cNotes.trim(), createdAt: todayISO() }, ...prev]);
+      const newCustomer = { id: makeId("cust"), name: cName.trim(), phone: cPhone.trim(), address: cAddress.trim(), notes: cNotes.trim(), createdAt: todayISO() };
+      setCustomers((prev) => [newCustomer, ...prev]);
+      setObCustomerId(newCustomer.id);
       showToast("Customer added");
     }
+    setCSearch("");
     resetCustomerForm();
   };
   const handleEditCustomer = (cust) => { setEditingCustomerId(cust.id); setCName(cust.name || ""); setCPhone(cust.phone || ""); setCAddress(cust.address || ""); setCNotes(cust.notes || ""); setTab("customers"); };
@@ -464,8 +474,9 @@ function App() {
   const resetCatalogForm = () => { setEditingCatalogId(null); setCatTitle(""); setCatCategory(CATALOG_CATEGORIES[0]); setCatGender("Gents"); setCatPrice(""); setCatImage(""); setCatNote(""); setShowCatForm(false); };
   const handleCatalogImageFile = (e) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
-    if (!file.type.startsWith("image/")) { showToast("Sirf image file (JPG/PNG/WebP) select karein"); e.target.value = ""; return; }
+    if (!file.type.startsWith("image/")) { showToast("Sirf image file (JPG/PNG/WebP) select karein"); return; }
     const reader = new FileReader();
     reader.onload = () => {
       const img = new Image();
@@ -487,7 +498,7 @@ function App() {
       img.src = String(reader.result);
     };
     reader.onerror = () => showToast("File read error");
-    reader.readAsDataURL(file); e.target.value = "";
+    reader.readAsDataURL(file);
   };
   const handleSaveCatalogItem = (e) => {
     e.preventDefault();
@@ -516,7 +527,7 @@ function App() {
     const matched = GARMENTS.find((g) => g.name === design.category);
     setObGarmentId(matched ? matched.id : GARMENTS[0].id);
     const price = round2(Math.max(0, Number(design.price) || 0));
-    setObItems((prev) => [...prev, { id: makeId("item"), garment: design.category, part: design.title, parts: {}, measurement: "", qty: 1, price, lineTotal: price }]);
+    setObItems((prev) => [...prev, { id: makeId("item"), garment: design.category, part: design.title, parts: {}, measurement: "", photo: design.image || "", fabricNote: design.note || "", qty: 1, price, lineTotal: price }]);
     if (!obCustomerId && customers[0]?.id) setObCustomerId(customers[0].id);
     setPreviewDesign(null); setTab("newOrder");
     showToast(`"${design.title}" order mein add ho gaya`);
@@ -526,13 +537,15 @@ function App() {
     window.open(`https://wa.me/?text=${encodeURIComponent(lines.join("\n"))}`, "_blank", "noopener,noreferrer");
   };
 
-   // Order Builder Helpers (Earlier chip layout + independent per-part naap!)
+  // Order Builder Helpers (chip layout + independent per-part naap & per-garment fabric photo)
   const visibleGarments = useMemo(() => (obGender === "All" ? GARMENTS : GARMENTS.filter((g) => g.category === obGender)), [obGender]);
   const activeGarment = GARMENTS.find((g) => g.id === obGarmentId) || GARMENTS[0];
   const activePart = activeGarment.parts.includes(obPart) ? obPart : activeGarment.parts[0];
   const currentGarmentMeasures = obPartMeasures[activeGarment.id] || {};
   const currentPartNaap = currentGarmentMeasures[activePart] || "";
   const filledCurrentCount = Object.values(currentGarmentMeasures).filter((v) => String(v || "").trim() !== "").length;
+  const currentItemPhoto = obItemPhotos[activeGarment.id] || "";
+  const currentFabricNote = obItemFabricNotes[activeGarment.id] || "";
 
   const setPartValue = (garmentId, partName, value) => {
     setObPartMeasures((prev) => ({
@@ -574,6 +587,37 @@ function App() {
     showToast(`${activeGarment.name} ka purana naap load ho gaya`);
   };
 
+  const handleItemPhotoFile = (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (!file.type.startsWith("image/")) { showToast("Sirf image file (JPG/PNG/WebP) select karein"); return; }
+    const targetGarmentId = activeGarment.id;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const maxSide = 520;
+        let { width, height } = img;
+        if (width > maxSide || height > maxSide) {
+          if (width >= height) { height = Math.round((height * maxSide) / width); width = maxSide; }
+          else { width = Math.round((width * maxSide) / height); height = maxSide; }
+        }
+        const canvas = document.createElement("canvas"); canvas.width = width; canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) { showToast("Photo process nahi hui, dobara try karein"); return; }
+        ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, width, height); ctx.drawImage(img, 0, 0, width, height);
+        const compressed = canvas.toDataURL("image/jpeg", 0.62);
+        setObItemPhotos((prev) => ({ ...prev, [targetGarmentId]: compressed }));
+        showToast("Kapde ka photo attach ho gaya");
+      };
+      img.onerror = () => showToast("Photo load error");
+      img.src = String(reader.result);
+    };
+    reader.onerror = () => showToast("File read error");
+    reader.readAsDataURL(file);
+  };
+
   const handleAddMeasurementRow = () => {
     const qty = Math.max(1, Number(obQty) || 1);
     const price = round2(Math.max(0, Number(obPrice) || 0));
@@ -589,11 +633,15 @@ function App() {
       part: Object.keys(partsObj).length > 0 ? "Custom Naap" : "Standard",
       parts: partsObj,
       measurement,
+      photo: currentItemPhoto,
+      fabricNote: currentFabricNote.trim(),
       qty,
       price,
       lineTotal: round2(qty * price),
     }]);
     setObPartMeasures((prev) => ({ ...prev, [activeGarment.id]: {} }));
+    setObItemPhotos((prev) => ({ ...prev, [activeGarment.id]: "" }));
+    setObItemFabricNotes((prev) => ({ ...prev, [activeGarment.id]: "" }));
     setObQty("1");
     showToast(`${activeGarment.name} order mein add ho gaya`);
   };
@@ -607,7 +655,7 @@ function App() {
   const handleSaveOrder = () => {
     if (!obCustomerId) { showToast("Pehle customer select karein"); return; }
     if (obItems.length === 0) {
-      showToast(filledCurrentCount > 0 ? "Pehle '+ Add Item to Order' dabayein" : "Kam se kam 1 item add karein");
+      showToast(filledCurrentCount > 0 || currentItemPhoto ? "Pehle '+ Add Item to Order' dabayein" : "Kam se kam 1 item add karein");
       return;
     }
     const orderId = makeId("ord");
@@ -615,7 +663,7 @@ function App() {
     setOrders((prev) => [newOrder, ...prev]);
     setNextOrderNo((n) => n + 1);
     if (obAdvanceClean > 0) setPayments((prev) => [{ id: makeId("pay"), orderId, customerId: obCustomerId, amount: obAdvanceClean, method: "Cash", date: obReceived || todayISO(), note: "Advance at booking" }, ...prev]);
-    setObItems([]); setObPartMeasures({}); setObDiscount("0"); setObAdvance("0"); setObNotes(""); setReceiptOrderId(orderId);
+    setObItems([]); setObPartMeasures({}); setObItemPhotos({}); setObItemFabricNotes({}); setObDiscount("0"); setObAdvance("0"); setObNotes(""); setReceiptOrderId(orderId);
     showToast(`Order #${newOrder.orderNo} saved`);
   };
 
@@ -643,7 +691,8 @@ function App() {
     const cust = customerMap[order.customerId];
     const itemLines = order.items.map((it) => {
       const naap = itemSummaryText(it);
-      return `- ${it.garment} x${it.qty} = ${money(it.lineTotal, settings.currency)}${naap && naap !== "Standard" ? `\n  (${naap})` : ""}`;
+      const fabric = it.fabricNote ? `\n  Fabric: ${it.fabricNote}` : "";
+      return `- ${it.garment} x${it.qty} = ${money(it.lineTotal, settings.currency)}${naap && naap !== "Standard" ? `\n  (${naap})` : ""}${fabric}`;
     });
     const lines = [
       `*${settings.shopName}*`, `Order #${order.orderNo}`, cust ? `Customer: ${cust.name}` : "", `Date: ${order.dateReceived} | Delivery: ${order.dateCollected}`, "",
@@ -678,6 +727,27 @@ function App() {
     };
     reader.readAsText(file); e.target.value = "";
   };
+
+  const renderOrderNoCell = (o) => (
+    <td>
+      <strong>#{o.orderNo}</strong>
+      {getOrderPhotos(o).length > 0 && (
+        <div className="order-thumb-row">
+          {getOrderPhotos(o).map((it) => (
+            <button
+              key={it.id}
+              type="button"
+              className="order-thumb-btn"
+              title={`${it.garment}${it.fabricNote ? ` — ${it.fabricNote}` : ""}`}
+              onClick={() => setPhotoPreview({ title: `Order #${o.orderNo} · ${it.garment}`, note: it.fabricNote || "", src: it.photo })}
+            >
+              <img src={it.photo} alt={it.garment} className="order-thumb" />
+            </button>
+          ))}
+        </div>
+      )}
+    </td>
+  );
 
   // ---------- RENDER GATES ----------
   if (!isSupabaseConfigured) {
@@ -840,7 +910,7 @@ function App() {
                 <div className="kpi-card"><div className="kpi-label">Pending Balance</div><div className="kpi-value text-danger">{money(totalDue, settings.currency)}</div></div>
               </div>
               <div className="tile-grid">
-                <button type="button" className="tile-btn tile-blue" onClick={() => openNewOrderFor("")}><div><h3>New Order</h3><p>Alag-alag naap + bill</p></div><span className="tile-icon">✂️</span></button>
+                <button type="button" className="tile-btn tile-blue" onClick={() => openNewOrderFor("")}><div><h3>New Order</h3><p>Alag naap + kapda photo</p></div><span className="tile-icon">✂️</span></button>
                 <button type="button" className="tile-btn tile-rose" onClick={() => setTab("catalog")}><div><h3>Design Catalog</h3><p>{catalog.length} designs saved</p></div><span className="tile-icon">🧵</span></button>
                 <button type="button" className="tile-btn tile-green" onClick={() => setTab("customers")}><div><h3>Customers</h3><p>Profiles, naap &amp; due</p></div><span className="tile-icon">👤</span></button>
                 <button type="button" className="tile-btn tile-teal" onClick={() => setTab("orders")}><div><h3>Orders List</h3><p>Status &amp; print bill</p></div><span className="tile-icon">📏</span></button>
@@ -858,7 +928,8 @@ function App() {
                       <tbody>
                         {[...orders].sort((a, b) => b.orderNo - a.orderNo).slice(0, 6).map((o) => (
                           <tr key={o.id}>
-                            <td><strong>#{o.orderNo}</strong></td><td>{customerMap[o.customerId]?.name || "Unknown"}</td><td>{o.dateCollected}</td>
+                            {renderOrderNoCell(o)}
+                            <td>{customerMap[o.customerId]?.name || "Unknown"}</td><td>{o.dateCollected}</td>
                             <td><span className={statusBadgeClass(o.status)}>{o.status}</span></td>
                             <td className="text-right">{money(o.total, settings.currency)}</td>
                             <td className="text-right"><strong>{money(getOrderBalance(o), settings.currency)}</strong></td>
@@ -944,11 +1015,11 @@ function App() {
             <>
               <div className="page-header"><div><h2 className="page-title">Customers</h2><p className="page-sub">Add/Edit customer aur unke naap/orders dekhein</p></div></div>
               <div className="split-grid">
-                <form className="card" onSubmit={handleSaveCustomer}>
+                <form className="card" onSubmit={handleSaveCustomer} autoComplete="off">
                   <h3 className="card-title">{editingCustomerId ? "Edit Customer" : "Add Customer"}</h3>
-                  <div className="field"><label>Name *</label><input value={cName} onChange={(e) => setCName(e.target.value)} placeholder="Customer name" required /></div>
-                  <div className="field"><label>Phone / WhatsApp</label><input value={cPhone} onChange={(e) => setCPhone(e.target.value)} placeholder="e.g. 9876543210" /></div>
-                  <div className="field"><label>Address</label><input value={cAddress} onChange={(e) => setCAddress(e.target.value)} placeholder="Area / Street / City" /></div>
+                  <div className="field"><label>Name *</label><input name="cust-name" autoComplete="off" value={cName} onChange={(e) => setCName(e.target.value)} placeholder="Customer name" required /></div>
+                  <div className="field"><label>Phone / WhatsApp</label><input name="cust-phone" autoComplete="off" value={cPhone} onChange={(e) => setCPhone(e.target.value)} placeholder="e.g. 9876543210" /></div>
+                  <div className="field"><label>Address</label><input name="cust-addr" autoComplete="off" value={cAddress} onChange={(e) => setCAddress(e.target.value)} placeholder="Area / Street / City" /></div>
                   <div className="field"><label>Notes</label><textarea rows={3} value={cNotes} onChange={(e) => setCNotes(e.target.value)} placeholder="Fitting preference..." /></div>
                   <div className="btn-group">
                     <button type="submit" className="btn btn-success">{editingCustomerId ? "Update Customer" : "Save Customer"}</button>
@@ -956,8 +1027,13 @@ function App() {
                   </div>
                 </form>
                 <div className="card">
-                  <div className="card-title"><span>Customer List ({filteredCustomers.length})</span></div>
-                  <div className="field"><input value={cSearch} onChange={(e) => setCSearch(e.target.value)} placeholder="Search name, phone, or address..." /></div>
+                  <div className="card-title">
+                    <span>Customer List ({filteredCustomers.length}{cSearch.trim() ? ` / ${customers.length}` : ""})</span>
+                    {cSearch.trim() && <button type="button" className="btn btn-ghost btn-sm" onClick={() => setCSearch("")}>Clear Search</button>}
+                  </div>
+                  <div className="field">
+                    <input type="search" name="customer-filter" autoComplete="off" value={cSearch} onChange={(e) => setCSearch(e.target.value)} placeholder="Search name, phone, or address..." />
+                  </div>
                   {filteredCustomers.length === 0 ? <div className="empty-box">No customers found.</div> : (
                     <div className="table-wrap">
                       <table>
@@ -1008,7 +1084,8 @@ function App() {
                             const bal = getOrderBalance(o);
                             return (
                               <tr key={o.id}>
-                                <td>#{o.orderNo}</td><td>{o.dateReceived}</td><td>{o.dateCollected}</td><td><span className={statusBadgeClass(o.status)}>{o.status}</span></td>
+                                {renderOrderNoCell(o)}
+                                <td>{o.dateReceived}</td><td>{o.dateCollected}</td><td><span className={statusBadgeClass(o.status)}>{o.status}</span></td>
                                 <td className="text-right">{money(o.total, settings.currency)}</td><td className="text-right">{money(paidByOrder[o.id] || 0, settings.currency)}</td><td className="text-right"><strong>{money(bal, settings.currency)}</strong></td>
                                 <td><div className="btn-group"><button type="button" className="btn btn-ghost btn-sm" onClick={() => setReceiptOrderId(o.id)}>Bill</button>{bal > 0 && <button type="button" className="btn btn-success btn-sm" onClick={() => openPaymentForOrder(o)}>Pay</button>}</div></td>
                               </tr>
@@ -1045,13 +1122,13 @@ function App() {
 
           {tab === "newOrder" && (
             <>
-              <div className="page-header"><div><h2 className="page-title">New Order #{nextOrderNo}</h2><p className="page-sub">Har part ka apna alag naap box hai — ek ka naap doosre mein nahi aayega</p></div></div>
+              <div className="page-header"><div><h2 className="page-title">New Order #{nextOrderNo}</h2><p className="page-sub">Part select karke alag-alag naap daalein + kapda catalog photo save karein</p></div></div>
               {customers.length === 0 ? (
                 <div className="card empty-box">Order banane se pehle 1 customer add karein.<div style={{ marginTop: "0.8rem" }}><button type="button" className="btn btn-primary" onClick={() => setTab("customers")}>Go to Customers</button></div></div>
               ) : (
                 <div className="builder-grid">
                   <div className="card">
-                    <h3 className="card-title">1. Garment &amp; Separate Measurements</h3>
+                    <h3 className="card-title">1. Garment, Naap &amp; Kapda Photo</h3>
                     <div className="field"><label>Customer *</label><select value={obCustomerId} onChange={(e) => setObCustomerId(e.target.value)}><option value="">-- Select customer --</option>{customers.map((c) => <option key={c.id} value={c.id}>{c.name} {c.phone ? `(${c.phone})` : ""}</option>)}</select></div>
                     <div className="pill-tabs">{["All", "Gents", "Ladies"].map((g) => <button key={g} type="button" className={`pill ${obGender === g ? "active" : ""}`} onClick={() => setObGender(g)}>{g}</button>)}</div>
                     <div className="garment-grid">
@@ -1070,7 +1147,7 @@ function App() {
                       </div>
                     </div>
 
-                                        <div className="parts-grid">
+                    <div className="parts-grid">
                       {activeGarment.parts.map((part) => {
                         const val = String(currentGarmentMeasures[part] || "").trim();
                         return (
@@ -1107,16 +1184,46 @@ function App() {
                       </div>
                     </div>
 
-                    <div className="form-row">
-                      <div className="field"><label>Qty</label><input type="number" min="1" value={obQty} onChange={(e) => setObQty(e.target.value)} /></div>
-                      <div className="field"><label>Stitching Rate ({settings.currency})</label><input type="number" min="0" step="0.01" value={obPrice} onChange={(e) => setObPrice(e.target.value)} /></div>
+                    <div className="fabric-box">
+                      <div className="fabric-box-head">
+                        <span>{activeGarment.name} — Kapda / Catalog Photo (Optional)</span>
+                        <div className="btn-group">
+                          <button type="button" className="btn btn-primary btn-sm" onClick={() => itemCameraRef.current?.click()}>Camera Photo</button>
+                          <button type="button" className="btn btn-ghost btn-sm" onClick={() => itemGalleryRef.current?.click()}>Gallery</button>
+                        </div>
+                      </div>
+                      <input ref={itemCameraRef} type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={handleItemPhotoFile} />
+                      <input ref={itemGalleryRef} type="file" accept="image/*" style={{ display: "none" }} onChange={handleItemPhotoFile} />
+                      <input
+                        className="inline-input"
+                        value={currentFabricNote}
+                        onChange={(e) => setObItemFabricNotes((prev) => ({ ...prev, [activeGarment.id]: e.target.value }))}
+                        placeholder="Catalog page / kapda note (e.g. Raymond Navy Check, Pg 14)"
+                      />
+                      {currentItemPhoto && (
+                        <div className="fabric-preview-row">
+                          <button
+                            type="button"
+                            className="order-thumb-btn"
+                            onClick={() => setPhotoPreview({ title: `${activeGarment.name} Fabric`, note: currentFabricNote, src: currentItemPhoto })}
+                          >
+                            <img src={currentItemPhoto} alt="Fabric" className="order-thumb" />
+                          </button>
+                          <div style={{ flex: 1, fontSize: "0.82rem" }}>
+                            <strong>Photo attached</strong>
+                            <div className="muted">Bada dekhne ke liye photo par tap karein</div>
+                          </div>
+                          <button type="button" className="btn btn-danger btn-sm" onClick={() => setObItemPhotos((prev) => ({ ...prev, [activeGarment.id]: "" }))}>Remove</button>
+                        </div>
+                      )}
                     </div>
+
                     <button type="button" className="btn btn-primary btn-full" onClick={handleAddMeasurementRow}>+ Add Item to Order</button>
                   </div>
 
                   <div className="card">
                     <h3 className="card-title">2. Order Items &amp; Billing</h3>
-                    {obItems.length === 0 ? <div className="empty-box">Left side mein garment select karein, alag-alag naap bharein, aur <strong>+ Add Item to Order</strong> dabayein.</div> : (
+                    {obItems.length === 0 ? <div className="empty-box">Left side mein garment select karein, alag-alag naap + kapda photo lagayein, aur <strong>+ Add Item to Order</strong> dabayein.</div> : (
                       <div className="table-wrap">
                         <table>
                           <thead><tr><th>Item / Naap</th><th className="text-right">Qty</th><th className="text-right">Total</th><th></th></tr></thead>
@@ -1131,6 +1238,17 @@ function App() {
                                       <div className="naap-chips">{pairs.map(([k, v]) => <span key={k} className="naap-chip">{k}: {v}</span>)}</div>
                                     ) : (
                                       <div className="muted" style={{ fontSize: "0.78rem" }}>{itemSummaryText(it)}</div>
+                                    )}
+                                    {it.fabricNote && <div className="muted" style={{ fontSize: "0.78rem", marginTop: "0.2rem" }}>Fabric: {it.fabricNote}</div>}
+                                    {it.photo && (
+                                      <button
+                                        type="button"
+                                        className="receipt-photo-btn"
+                                        onClick={() => setPhotoPreview({ title: `${it.garment} Fabric`, note: it.fabricNote || "", src: it.photo })}
+                                      >
+                                        <img src={it.photo} alt={it.garment} className="order-thumb" />
+                                        <span>View Photo</span>
+                                      </button>
                                     )}
                                   </td>
                                   <td className="text-right">{it.qty}</td>
@@ -1171,7 +1289,7 @@ function App() {
 
           {tab === "orders" && (
             <>
-              <div className="page-header"><div><h2 className="page-title">Orders</h2><p className="page-sub">Status update karein, bill print karein ya WhatsApp bhejein</p></div><button type="button" className="btn btn-primary" onClick={() => openNewOrderFor("")}>+ New Order</button></div>
+              <div className="page-header"><div><h2 className="page-title">Orders</h2><p className="page-sub">Status update karein, kapda photo dekhein, bill print ya WhatsApp bhejein</p></div><button type="button" className="btn btn-primary" onClick={() => openNewOrderFor("")}>+ New Order</button></div>
               <div className="card">
                 <div className="form-row">
                   <div className="field"><input value={orderSearch} onChange={(e) => setOrderSearch(e.target.value)} placeholder="Search order #, customer, or notes..." /></div>
@@ -1186,7 +1304,8 @@ function App() {
                           const bal = getOrderBalance(o);
                           return (
                             <tr key={o.id}>
-                              <td><strong>#{o.orderNo}</strong></td><td>{customerMap[o.customerId]?.name || "Unknown"}</td><td>{o.dateCollected}</td>
+                              {renderOrderNoCell(o)}
+                              <td>{customerMap[o.customerId]?.name || "Unknown"}</td><td>{o.dateCollected}</td>
                               <td><select className="inline-input" style={{ width: "auto", padding: "0.28rem 0.45rem" }} value={o.status} onChange={(e) => handleOrderStatusChange(o.id, e.target.value)}>{STATUS_OPTIONS.map((s) => <option key={s} value={s}>{s}</option>)}</select></td>
                               <td className="text-right">{money(o.total, settings.currency)}</td><td className="text-right">{money(paidByOrder[o.id] || 0, settings.currency)}</td>
                               <td className="text-right"><span className={bal > 0 ? "badge badge-due" : "muted"}>{money(bal, settings.currency)}</span></td>
@@ -1333,7 +1452,21 @@ function App() {
                 <tbody>
                   {receiptOrder.items.map((it) => (
                     <tr key={it.id}>
-                      <td style={{ whiteSpace: "normal" }}><strong>{it.garment}</strong><div style={{ fontSize: "0.7rem" }}>{itemSummaryText(it)}</div></td>
+                      <td style={{ whiteSpace: "normal" }}>
+                        <strong>{it.garment}</strong>
+                        <div style={{ fontSize: "0.7rem" }}>{itemSummaryText(it)}</div>
+                        {it.fabricNote && <div style={{ fontSize: "0.7rem" }}>Fabric: {it.fabricNote}</div>}
+                        {it.photo && (
+                          <button
+                            type="button"
+                            className="receipt-photo-btn no-print"
+                            onClick={() => setPhotoPreview({ title: `Order #${receiptOrder.orderNo} · ${it.garment}`, note: it.fabricNote || "", src: it.photo })}
+                          >
+                            <img src={it.photo} alt={it.garment} className="order-thumb" />
+                            <span>View Fabric Photo</span>
+                          </button>
+                        )}
+                      </td>
                       <td className="text-right">{it.qty}</td>
                       <td className="text-right">{round2(it.price).toFixed(2)}</td>
                       <td className="text-right">{round2(it.lineTotal).toFixed(2)}</td>
@@ -1359,6 +1492,23 @@ function App() {
               <button type="button" className="btn btn-success" onClick={() => openWhatsAppBill(receiptOrder)}>WhatsApp Bill</button>
               <button type="button" className="btn btn-ghost" onClick={() => setReceiptOrderId(null)}>Close</button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {photoPreview && (
+        <div className="modal-backdrop no-print" style={{ zIndex: 65 }} onClick={() => setPhotoPreview(null)}>
+          <div className="modal-card wide" onClick={(e) => e.stopPropagation()}>
+            <div className="card-title" style={{ marginBottom: "0.65rem" }}>
+              <span>{photoPreview.title}</span>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPhotoPreview(null)}>Close</button>
+            </div>
+            <img src={photoPreview.src} alt={photoPreview.title} className="preview-full-img" />
+            {photoPreview.note && (
+              <p className="muted" style={{ fontSize: "0.9rem", marginTop: "0.7rem" }}>
+                <strong>Fabric Note:</strong> {photoPreview.note}
+              </p>
+            )}
           </div>
         </div>
       )}
