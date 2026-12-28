@@ -154,6 +154,9 @@ function App() {
   const [obGender, setObGender] = useState("All");
   const [obGarmentId, setObGarmentId] = useState(GARMENTS[0].id);
   const [obPartMeasures, setObPartMeasures] = useState({});
+    const [obPart, setObPart] = useState(GARMENTS[0].parts[0]);
+  const measureInputRef = useRef(null);
+
   const [obQty, setObQty] = useState("1");
   const [obPrice, setObPrice] = useState(String(GARMENTS[0].defaultPrice));
   const [obItems, setObItems] = useState([]);
@@ -523,10 +526,12 @@ function App() {
     window.open(`https://wa.me/?text=${encodeURIComponent(lines.join("\n"))}`, "_blank", "noopener,noreferrer");
   };
 
-  // Order Builder Helpers (Independent per-garment & per-part naap!)
+   // Order Builder Helpers (Earlier chip layout + independent per-part naap!)
   const visibleGarments = useMemo(() => (obGender === "All" ? GARMENTS : GARMENTS.filter((g) => g.category === obGender)), [obGender]);
   const activeGarment = GARMENTS.find((g) => g.id === obGarmentId) || GARMENTS[0];
+  const activePart = activeGarment.parts.includes(obPart) ? obPart : activeGarment.parts[0];
   const currentGarmentMeasures = obPartMeasures[activeGarment.id] || {};
+  const currentPartNaap = currentGarmentMeasures[activePart] || "";
   const filledCurrentCount = Object.values(currentGarmentMeasures).filter((v) => String(v || "").trim() !== "").length;
 
   const setPartValue = (garmentId, partName, value) => {
@@ -538,7 +543,13 @@ function App() {
 
   const handleSelectGarment = (g) => {
     setObGarmentId(g.id);
+    setObPart(g.parts[0]);
     setObPrice(String(g.defaultPrice || 0));
+  };
+
+  const handleSelectPart = (part) => {
+    setObPart(part);
+    setTimeout(() => measureInputRef.current?.focus(), 0);
   };
 
   const handleLoadLastNaap = () => {
@@ -1059,17 +1070,41 @@ function App() {
                       </div>
                     </div>
 
-                    <div className="naap-grid">
-                      {activeGarment.parts.map((part) => (
-                        <div key={`${activeGarment.id}-${part}`} className="naap-item">
-                          <label>{part}</label>
-                          <input
-                            value={currentGarmentMeasures[part] || ""}
-                            onChange={(e) => setPartValue(activeGarment.id, part, e.target.value)}
-                            placeholder="in / cm"
-                          />
-                        </div>
-                      ))}
+                                        <div className="parts-grid">
+                      {activeGarment.parts.map((part) => {
+                        const val = String(currentGarmentMeasures[part] || "").trim();
+                        return (
+                          <button
+                            key={`${activeGarment.id}-${part}`}
+                            type="button"
+                            className={`part-chip ${activePart === part ? "active" : ""} ${val ? "filled" : ""}`}
+                            onClick={() => handleSelectPart(part)}
+                          >
+                            {part}
+                            {val ? <span className="part-val">{val}</span> : null}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="form-row-3">
+                      <div className="field">
+                        <label>{activePart} Naap</label>
+                        <input
+                          ref={measureInputRef}
+                          value={currentPartNaap}
+                          onChange={(e) => setPartValue(activeGarment.id, activePart, e.target.value)}
+                          placeholder="e.g. 22"
+                        />
+                      </div>
+                      <div className="field">
+                        <label>Qty</label>
+                        <input type="number" min="1" value={obQty} onChange={(e) => setObQty(e.target.value)} />
+                      </div>
+                      <div className="field">
+                        <label>Rate ({settings.currency})</label>
+                        <input type="number" min="0" step="0.01" value={obPrice} onChange={(e) => setObPrice(e.target.value)} />
+                      </div>
                     </div>
 
                     <div className="form-row">
