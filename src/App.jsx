@@ -25,7 +25,7 @@ const DEFAULT_INVENTORY = [
   { id: "inv-btn-shirt", name: "Shirt Buttons", qty: 120, unit: "Pieces" },
   { id: "inv-hook-pant", name: "Pant Hook / Button", qty: 60, unit: "Pieces" },
   { id: "inv-zip-pant", name: "Trouser Zipper", qty: 40, unit: "Pieces" },
-  { id: "inv-lining", name: "Lining / Aster", qty: 20, unit: "Meters" },
+  { id: "inv-lining", name: "Lining Fabric", qty: 20, unit: "Meters" },
   { id: "inv-buckram", name: "Buckram / Collar Fuse", qty: 15, unit: "Meters" },
 ];
 
@@ -309,7 +309,7 @@ function App() {
   const [cNotes, setCNotes] = useState("");
   const [cSearch, setCSearch] = useState("");
 
-  // Gate Entry / Visitor Mail Form
+  // Gate Entry / Visitor Email Form
   const [editingVisitorId, setEditingVisitorId] = useState(null);
   const [vCustomerId, setVCustomerId] = useState("");
   const [vName, setVName] = useState("");
@@ -394,7 +394,7 @@ function App() {
     setMobileNavOpen(false);
   };
 
-  // Mail Launch Helpers
+  // Email Launch Helpers
   const openMailto = (to, subject, body, cc = "") => {
     const href = buildMailtoHref(to, subject, body, cc);
     const a = document.createElement("a");
@@ -409,7 +409,7 @@ function App() {
     window.open(href, "_blank", "noopener,noreferrer");
   };
 
-  const copyTextToClipboard = async (text, msg = "Mail text copied!") => {
+  const copyTextToClipboard = async (text, msg = "Email text copied!") => {
     try {
       if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(text);
@@ -428,7 +428,7 @@ function App() {
       document.body.removeChild(ta);
       showToast(msg);
     } catch {
-      showToast("Copy fail hua — text manually select karke copy karein");
+      showToast("Copy failed — please select and copy the text manually.");
     }
   };
 
@@ -472,7 +472,7 @@ function App() {
       const myExisting = existingDevices.find((d) => d.id === myDeviceId);
 
       if (!isInitial && cloudReadyRef.current && !myExisting) {
-        showToast("Ye device doosre device se remove kar diya gaya hai.");
+        showToast("This device has been removed from another device.");
         await supabase.auth.signOut();
         resetInMemoryShop();
         return;
@@ -499,7 +499,7 @@ function App() {
       setCloudReady(true); cloudReadyRef.current = true; setSyncState("saved");
     } catch (err) {
       setSyncState("error");
-      showToast(err?.message || "Cloud data load karne mein error aaya");
+      showToast(err?.message || "Failed to load cloud data.");
     }
   }, [applyShopSnapshot, myDeviceId, resetInMemoryShop, upsertCloudRow]);
 
@@ -531,7 +531,7 @@ function App() {
     setSyncState("saving");
     saveTimerRef.current = setTimeout(async () => {
       try { await upsertCloudRow(session.user.id, snap, devicesRef.current); setSyncState("saved"); }
-      catch (err) { setSyncState("error"); showToast(err?.message || "Save sync failed — internet check karein."); }
+      catch (err) { setSyncState("error"); showToast(err?.message || "Cloud sync failed — please check your internet connection."); }
     }, 650);
     return () => { if (saveTimerRef.current) clearTimeout(saveTimerRef.current); };
   }, [settings, customers, orders, payments, catalog, inventory, visitorRequests, nextOrderNo, session, cloudReady, deviceBlocked, upsertCloudRow]);
@@ -553,20 +553,20 @@ function App() {
       const { error } = await supabase.auth.signInWithPassword({ email: authEmail.trim(), password: authPassword });
       if (error) throw error;
       setAuthPassword("");
-    } catch (err) { setAuthError(err?.message || "Email ID ya Password galat hai."); }
+    } catch (err) { setAuthError(err?.message || "Invalid email address or password."); }
     finally { setAuthBusy(false); }
   };
 
   const handleChangePasswordInSettings = async (e) => {
     e.preventDefault();
-    if (newPwd.length < 6) { showToast("Password kam se kam 6 characters ka rakhein."); return; }
-    if (newPwd !== confirmNewPwd) { showToast("Dono passwords match nahi kar rahe."); return; }
+    if (newPwd.length < 6) { showToast("Password must be at least 6 characters long."); return; }
+    if (newPwd !== confirmNewPwd) { showToast("Passwords do not match."); return; }
     setPwdBusy(true);
     try {
       const { error } = await supabase.auth.updateUser({ password: newPwd });
       if (error) throw error;
-      setNewPwd(""); setConfirmNewPwd(""); showToast("Password successfully updated");
-    } catch (err) { showToast(err?.message || "Password change error"); }
+      setNewPwd(""); setConfirmNewPwd(""); showToast("Password updated successfully.");
+    } catch (err) { showToast(err?.message || "Failed to update password."); }
     finally { setPwdBusy(false); }
   };
 
@@ -579,8 +579,8 @@ function App() {
       await upsertCloudRow(session.user.id, deviceBlocked.cloudSnap, updatedDevices);
       setDevices(updatedDevices); setDeviceLabelInput(myEntry.name); applyShopSnapshot(deviceBlocked.cloudSnap);
       setDeviceBlocked(null); setCloudReady(true); cloudReadyRef.current = true; setSyncState("saved");
-      showToast("Purana device remove karke ye device connect kar diya.");
-    } catch (err) { showToast(err?.message || "Device replace error"); }
+      showToast("Old device removed and this device is now connected.");
+    } catch (err) { showToast(err?.message || "Failed to replace device."); }
     finally { setReplacingId(""); }
   };
 
@@ -588,17 +588,17 @@ function App() {
     if (!session?.user || !deviceLabelInput.trim()) return;
     const updated = devices.map((d) => (d.id === myDeviceId ? { ...d, name: deviceLabelInput.trim() } : d));
     setSyncState("saving");
-    try { await upsertCloudRow(session.user.id, latestShopRef.current, updated); setDevices(updated); setSyncState("saved"); showToast("Device name saved"); }
-    catch (err) { setSyncState("error"); showToast(err?.message || "Rename failed"); }
+    try { await upsertCloudRow(session.user.id, latestShopRef.current, updated); setDevices(updated); setSyncState("saved"); showToast("Device name saved."); }
+    catch (err) { setSyncState("error"); showToast(err?.message || "Failed to rename device."); }
   };
 
   const handleRemoveDevice = async (targetDeviceId) => {
     if (!session?.user || targetDeviceId === myDeviceId) return;
-    if (!window.confirm("Is device ko shop ID se remove karein? Agli sync par wo logout ho jayega.")) return;
+    if (!window.confirm("Remove this device from this account? It will be signed out on the next sync.")) return;
     const updated = devices.filter((d) => d.id !== targetDeviceId);
     setSyncState("saving");
-    try { await upsertCloudRow(session.user.id, latestShopRef.current, updated); setDevices(updated); setSyncState("saved"); showToast("Device removed"); }
-    catch (err) { setSyncState("error"); showToast(err?.message || "Remove failed"); }
+    try { await upsertCloudRow(session.user.id, latestShopRef.current, updated); setDevices(updated); setSyncState("saved"); showToast("Device removed."); }
+    catch (err) { setSyncState("error"); showToast(err?.message || "Failed to remove device."); }
   };
 
   const handleUploadLocalData = async () => {
@@ -608,20 +608,20 @@ function App() {
     try {
       await upsertCloudRow(session.user.id, snap, devicesRef.current);
       applyShopSnapshot(snap); setLocalCandidate(null); setSyncState("saved");
-      showToast("Purana local data cloud mein save ho gaya!");
-    } catch (err) { setSyncState("error"); showToast(err?.message || "Upload failed"); }
+      showToast("Local data uploaded to the cloud!");
+    } catch (err) { setSyncState("error"); showToast(err?.message || "Upload failed."); }
   };
 
   const handleManualSync = async () => {
     if (!session?.user || !cloudReady) return;
     if (serializeShopData(latestShopRef.current) !== lastSavedJsonRef.current) {
       setSyncState("saving");
-      try { await upsertCloudRow(session.user.id, latestShopRef.current, devicesRef.current); setSyncState("saved"); showToast("Cloud save complete"); }
-      catch (err) { setSyncState("error"); showToast(err?.message || "Save failed"); }
+      try { await upsertCloudRow(session.user.id, latestShopRef.current, devicesRef.current); setSyncState("saved"); showToast("Saved to cloud."); }
+      catch (err) { setSyncState("error"); showToast(err?.message || "Save failed."); }
       return;
     }
     await loadCloudData(session.user, { isInitial: false });
-    showToast("Synced with cloud");
+    showToast("Synced with cloud.");
   };
 
   const handleLogout = async () => {
@@ -692,12 +692,12 @@ function App() {
     if (!cName.trim()) return;
     if (editingCustomerId) {
       setCustomers((prev) => prev.map((c) => (c.id === editingCustomerId ? { ...c, name: cName.trim(), phone: cPhone.trim(), email: cEmail.trim(), address: cAddress.trim(), notes: cNotes.trim() } : c)));
-      showToast("Customer updated");
+      showToast("Customer updated.");
     } else {
       const newCustomer = { id: makeId("cust"), name: cName.trim(), phone: cPhone.trim(), email: cEmail.trim(), address: cAddress.trim(), notes: cNotes.trim(), createdAt: todayISO() };
       setCustomers((prev) => [newCustomer, ...prev]);
       setObCustomerId(newCustomer.id);
-      showToast("Customer added");
+      showToast("Customer added.");
     }
     setCSearch("");
     resetCustomerForm();
@@ -707,18 +707,18 @@ function App() {
     navigateTo("customers");
   };
   const handleDeleteCustomer = (cust) => {
-    if (!window.confirm(`Delete ${cust.name}? Unke saare orders aur payments bhi delete honge.`)) return;
+    if (!window.confirm(`Delete ${cust.name}? All related orders and payments will also be deleted.`)) return;
     const orderIds = new Set(orders.filter((o) => o.customerId === cust.id).map((o) => o.id));
     setCustomers((prev) => prev.filter((c) => c.id !== cust.id));
     setOrders((prev) => prev.filter((o) => o.customerId !== cust.id));
     setPayments((prev) => prev.filter((p) => !orderIds.has(p.orderId)));
     if (selectedCustomerId === cust.id) { setSelectedCustomerId(null); navigateTo("customers"); }
-    showToast("Customer deleted");
+    showToast("Customer deleted.");
   };
   const openCustomerProfile = (id) => { setSelectedCustomerId(id); setDetailTab("orders"); navigateTo("customerDetail"); };
   const openNewOrderFor = (id = "") => { setObCustomerId(id || customers[0]?.id || ""); navigateTo("newOrder"); };
 
-  // Gate Entry / Visitor Mail Handlers
+  // Gate Entry / Visitor Email Handlers
   const effectiveVisitorTo = (vToEmail.trim() || settings.managerEmail || "").trim();
   const liveVisitorDraft = useMemo(() => composeVisitorEmail({
     name: vName.trim() || "[Visitor Name]",
@@ -761,7 +761,7 @@ function App() {
   };
 
   const handleVisitorAction = async (mode) => {
-    if (!vName.trim()) { showToast("Pehle visitor ka naam likhein"); return; }
+    if (!vName.trim()) { showToast("Please enter the visitor's name first."); return; }
     const nowIso = new Date().toISOString();
     const record = {
       id: editingVisitorId || makeId("vis"),
@@ -790,14 +790,14 @@ function App() {
     const { subject, body } = composeVisitorEmail(record, settings);
     if (mode === "mailto") {
       openMailto(effectiveVisitorTo, subject, body, settings.securityEmail);
-      showToast(effectiveVisitorTo ? "Approval mail draft open ho gaya!" : "Request saved! Settings mein Manager Email save karein.");
+      showToast(effectiveVisitorTo ? "Approval email draft opened!" : "Request saved! Add the Manager Email in Settings.");
     } else if (mode === "gmail") {
       openGmailWeb(effectiveVisitorTo, subject, body, settings.securityEmail);
-      showToast("Gmail compose open ho gaya!");
+      showToast("Gmail compose opened!");
     } else if (mode === "copy") {
-      await copyTextToClipboard(`To: ${effectiveVisitorTo || "-"}\nSubject: ${subject}\n\n${body}`, "Approval mail copy ho gaya!");
+      await copyTextToClipboard(`To: ${effectiveVisitorTo || "-"}\nSubject: ${subject}\n\n${body}`, "Approval email copied!");
     } else {
-      showToast("Gate entry request save ho gayi");
+      showToast("Gate entry request saved.");
     }
     resetVisitorForm();
   };
@@ -808,12 +808,12 @@ function App() {
     if (mode === "mailto") {
       openMailto(to, subject, body, settings.securityEmail);
       setVisitorRequests((prev) => prev.map((it) => (it.id === v.id ? { ...it, status: it.status === "Pending" ? "Mail Sent" : it.status, mailSentAt: new Date().toISOString() } : it)));
-      showToast(to ? "Mail app open ho gaya" : "Manager email khaali hai — Mail app mein To daalein");
+      showToast(to ? "Email app opened." : "Manager email is empty — please enter the recipient in your email app.");
     } else if (mode === "gmail") {
       openGmailWeb(to, subject, body, settings.securityEmail);
       setVisitorRequests((prev) => prev.map((it) => (it.id === v.id ? { ...it, status: it.status === "Pending" ? "Mail Sent" : it.status, mailSentAt: new Date().toISOString() } : it)));
     } else {
-      await copyTextToClipboard(`To: ${to || "-"}\nSubject: ${subject}\n\n${body}`, "Mail text copied!");
+      await copyTextToClipboard(`To: ${to || "-"}\nSubject: ${subject}\n\n${body}`, "Email text copied!");
     }
   };
 
@@ -827,23 +827,23 @@ function App() {
 
   const handleVisitorStatusChange = (id, status) => {
     setVisitorRequests((prev) => prev.map((v) => (v.id === id ? { ...v, status } : v)));
-    showToast("Visitor status updated");
+    showToast("Visitor status updated.");
   };
 
   const handleDeleteVisitor = (v) => {
     if (!window.confirm(`Delete gate entry request for "${v.name}"?`)) return;
     setVisitorRequests((prev) => prev.filter((it) => it.id !== v.id));
     if (editingVisitorId === v.id) resetVisitorForm();
-    showToast("Visitor request deleted");
+    showToast("Visitor request deleted.");
   };
 
-  // Order Ready / Bill Mail Helper
+  // Order Ready / Bill Email Helper
   const handleSendOrderReadyMail = async (order, mode = "mailto") => {
     const cust = customerMap[order.customerId];
     const to = (cust?.email || "").trim();
     const { subject, body } = composeOrderReadyEmail(order, cust, paidByOrder[order.id] || 0, getOrderBalance(order), settings);
     if (mode === "copy") {
-      await copyTextToClipboard(`To: ${to || "-"}\nSubject: ${subject}\n\n${body}`, "Order Ready mail copied!");
+      await copyTextToClipboard(`To: ${to || "-"}\nSubject: ${subject}\n\n${body}`, "Order Ready email copied!");
       return;
     }
     if (mode === "gmail") {
@@ -852,7 +852,7 @@ function App() {
       openMailto(to, subject, body);
     }
     setOrders((prev) => prev.map((o) => (o.id === order.id ? { ...o, lastReadyMailAt: new Date().toISOString() } : o)));
-    showToast(to ? `Ready mail open ho gaya (${to})` : "Customer ka email saved nahi hai — To address khud daalein");
+    showToast(to ? `Ready email draft opened (${to})` : "No customer email saved — please enter the recipient manually.");
   };
 
   // Catalog CRUD
@@ -861,7 +861,7 @@ function App() {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
-    if (!file.type.startsWith("image/")) { showToast("Sirf image file (JPG/PNG/WebP) select karein"); return; }
+    if (!file.type.startsWith("image/")) { showToast("Please select an image file (JPG, PNG, or WebP)."); return; }
     const reader = new FileReader();
     reader.onload = () => {
       const img = new Image();
@@ -874,30 +874,30 @@ function App() {
         }
         const canvas = document.createElement("canvas"); canvas.width = width; canvas.height = height;
         const ctx = canvas.getContext("2d");
-        if (!ctx) { showToast("Image process nahi hui, URL paste karein"); return; }
+        if (!ctx) { showToast("Could not process the image. Please paste an image URL instead."); return; }
         ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, width, height); ctx.drawImage(img, 0, 0, width, height);
         setCatImage(canvas.toDataURL("image/jpeg", 0.72));
-        showToast("Photo ready (compressed)");
+        showToast("Photo ready (compressed).");
       };
-      img.onerror = () => showToast("Image load error");
+      img.onerror = () => showToast("Image load error.");
       img.src = String(reader.result);
     };
-    reader.onerror = () => showToast("File read error");
+    reader.onerror = () => showToast("File read error.");
     reader.readAsDataURL(file);
   };
   const handleSaveCatalogItem = (e) => {
     e.preventDefault();
     if (!catTitle.trim()) return;
     const trimmedImg = catImage.trim();
-    if (trimmedImg && !/^(https?:\/\/|data:image\/)/i.test(trimmedImg)) { showToast("Valid Image URL (https://...) ya file upload use karein"); return; }
+    if (trimmedImg && !/^(https?:\/\/|data:image\/)/i.test(trimmedImg)) { showToast("Please enter a valid image URL (https://...) or upload a file."); return; }
     const payload = { title: catTitle.trim(), category: catCategory, gender: catGender, price: round2(Math.max(0, Number(catPrice) || 0)), image: trimmedImg, note: catNote.trim() };
     if (editingCatalogId) {
       setCatalog((prev) => prev.map((it) => (it.id === editingCatalogId ? { ...it, ...payload } : it)));
       setBrokenImgIds((prev) => { const n = { ...prev }; delete n[editingCatalogId]; return n; });
-      showToast("Design updated");
+      showToast("Design updated.");
     } else {
       setCatalog((prev) => [{ id: makeId("cat"), ...payload, createdAt: todayISO() }, ...prev]);
-      showToast("Design catalog mein add ho gaya");
+      showToast("Design added to catalog.");
     }
     resetCatalogForm();
   };
@@ -906,7 +906,7 @@ function App() {
     if (!window.confirm(`Delete "${item.title}" from catalog?`)) return;
     setCatalog((prev) => prev.filter((r) => r.id !== item.id));
     if (previewDesign?.id === item.id) setPreviewDesign(null);
-    showToast("Design deleted");
+    showToast("Design deleted.");
   };
   const useDesignInOrder = (design) => {
     const matched = GARMENTS.find((g) => g.name === design.category) || GARMENTS[0];
@@ -923,7 +923,7 @@ function App() {
     if (!obCustomerId && customers[0]?.id) setObCustomerId(customers[0].id);
     setPreviewDesign(null);
     navigateTo("newOrder");
-    showToast(`"${design.title}" order card mein add ho gaya`);
+    showToast(`"${design.title}" added to the order.`);
   };
   const openWhatsAppDesign = (design) => {
     const lines = [`*${settings.shopName}*`, `Design: ${design.title}`, `Category: ${design.category} (${design.gender})`, design.price > 0 ? `Starting Rate: ${money(design.price, settings.currency)}` : "", design.note ? `Note: ${design.note}` : "", /^https?:\/\//i.test(design.image || "") ? `Photo: ${design.image}` : ""].filter(Boolean);
@@ -938,10 +938,10 @@ function App() {
     const qty = round2(Math.max(0, Number(invQty) || 0));
     if (invEditingId) {
       setInventory((prev) => prev.map((it) => (it.id === invEditingId ? { ...it, name: invName.trim(), qty, unit: invUnit } : it)));
-      showToast("Stock item updated");
+      showToast("Stock item updated.");
     } else {
       setInventory((prev) => [{ id: makeId("inv"), name: invName.trim(), qty, unit: invUnit }, ...prev]);
-      showToast("Material added to stock");
+      showToast("Material added to stock.");
     }
     resetInvForm();
   };
@@ -949,7 +949,7 @@ function App() {
   const handleDeleteInventory = (item) => {
     if (!window.confirm(`Delete "${item.name}" from stock?`)) return;
     setInventory((prev) => prev.filter((r) => r.id !== item.id));
-    showToast("Stock item deleted");
+    showToast("Stock item deleted.");
   };
 
   // Multi-Garment Card Handlers
@@ -966,8 +966,8 @@ function App() {
     setOrderCards((prev) => (prev.length <= 1 ? [makeBlankGarmentCard(GARMENTS[0].id)] : prev.filter((c) => c.id !== cardId)));
   };
 
-  const handleLoadLastNaapForCard = (cardId, garmentId) => {
-    if (!obCustomerId) { showToast("Pehle customer select karein"); return; }
+  const handleLoadLastMeasurementsForCard = (cardId, garmentId) => {
+    if (!obCustomerId) { showToast("Please select a customer first."); return; }
     const g = GARMENTS.find((x) => x.id === garmentId) || GARMENTS[0];
     const custOrders = orders.filter((o) => o.customerId === obCustomerId).sort((a, b) => (b.orderNo || 0) - (a.orderNo || 0));
     const found = {};
@@ -984,9 +984,9 @@ function App() {
       }
       if (Object.keys(found).length > 0) break;
     }
-    if (Object.keys(found).length === 0) { showToast(`Is customer ka purana ${g.name} naap nahi mila`); return; }
+    if (Object.keys(found).length === 0) { showToast(`No previous ${g.name} measurements found for this customer.`); return; }
     updateCard(cardId, { parts: found });
-    showToast(`${g.name} ka purana naap load ho gaya`);
+    showToast(`Previous ${g.name} measurements loaded.`);
   };
 
   const handleAddMaterialRow = (cardId) => {
@@ -1024,7 +1024,7 @@ function App() {
     e.target.value = "";
     const targetCardId = photoTargetCardRef.current;
     if (!file || !targetCardId) return;
-    if (!file.type.startsWith("image/")) { showToast("Sirf image file (JPG/PNG/WebP) select karein"); return; }
+    if (!file.type.startsWith("image/")) { showToast("Please select an image file (JPG, PNG, or WebP)."); return; }
     const reader = new FileReader();
     reader.onload = () => {
       const img = new Image();
@@ -1037,15 +1037,15 @@ function App() {
         }
         const canvas = document.createElement("canvas"); canvas.width = width; canvas.height = height;
         const ctx = canvas.getContext("2d");
-        if (!ctx) { showToast("Photo process nahi hui, dobara try karein"); return; }
+        if (!ctx) { showToast("Could not process the photo. Please try again."); return; }
         ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, width, height); ctx.drawImage(img, 0, 0, width, height);
         updateCard(targetCardId, { photo: canvas.toDataURL("image/jpeg", 0.62) });
-        showToast("Kapde ka photo attach ho gaya");
+        showToast("Fabric photo attached.");
       };
-      img.onerror = () => showToast("Photo load error");
+      img.onerror = () => showToast("Photo load error.");
       img.src = String(reader.result);
     };
-    reader.onerror = () => showToast("File read error");
+    reader.onerror = () => showToast("File read error.");
     reader.readAsDataURL(file);
   };
 
@@ -1056,8 +1056,8 @@ function App() {
   const obBalancePreview = round2(Math.max(0, obTotal - obAdvanceClean));
 
   const handleSaveOrder = () => {
-    if (!obCustomerId) { showToast("Pehle customer select karein"); return; }
-    if (orderCards.length === 0) { showToast("Kam se kam 1 garment item add karein"); return; }
+    if (!obCustomerId) { showToast("Please select a customer first."); return; }
+    if (orderCards.length === 0) { showToast("Please add at least 1 garment item."); return; }
 
     const normalizedItems = orderCards.map((card) => {
       const g = GARMENTS.find((x) => x.id === card.garmentId) || GARMENTS[0];
@@ -1075,7 +1075,7 @@ function App() {
       return {
         id: card.id || makeId("item"),
         garment: g.name,
-        part: Object.keys(partsObj).length > 0 ? "Custom Naap" : "Standard",
+        part: Object.keys(partsObj).length > 0 ? "Custom Measurements" : "Standard",
         parts: partsObj,
         measurement,
         color: (card.color || "").trim(),
@@ -1106,44 +1106,44 @@ function App() {
 
     setOrderCards([makeBlankGarmentCard(GARMENTS[0].id)]);
     setObDiscount("0"); setObAdvance("0"); setObNotes(""); setReceiptOrderId(orderId);
-    showToast(`Order #${newOrder.orderNo} saved`);
+    showToast(`Order #${newOrder.orderNo} saved.`);
   };
 
   // Orders, Payments, WhatsApp, Backup
   const handleOrderStatusChange = (id, status) => {
     setOrders((prev) => prev.map((o) => (o.id === id ? { ...o, status } : o)));
-    showToast(status === "Ready" ? "Order Ready! Customer ko batane ke liye 'Mail' button dabayein." : "Order status updated");
+    showToast(status === "Ready" ? "Order marked Ready! Click 'Mail' to notify the customer." : "Order status updated.");
   };
   const handleDeliverOrder = (o) => {
     const bal = getOrderBalance(o);
-    if (bal > 0 && !window.confirm(`Order #${o.orderNo} par abhi ${money(bal, settings.currency)} balance due hai. Phir bhi Delivered mark karein?`)) return;
+    if (bal > 0 && !window.confirm(`Order #${o.orderNo} still has a balance due of ${money(bal, settings.currency)}. Mark as Delivered anyway?`)) return;
     handleOrderStatusChange(o.id, "Delivered");
   };
   const handleDeleteOrder = (o) => {
-    if (!window.confirm(`Delete Order #${o.orderNo}? Is order ke payments bhi delete honge.`)) return;
+    if (!window.confirm(`Delete Order #${o.orderNo}? All payments for this order will also be deleted.`)) return;
     setOrders((prev) => prev.filter((r) => r.id !== o.id));
     setPayments((prev) => prev.filter((p) => p.orderId !== o.id));
-    showToast("Order deleted");
+    showToast("Order deleted.");
   };
   const openPaymentForOrder = (o) => { setPayOrderId(o.id); setPayAmount(String(getOrderBalance(o) || "")); setPayDate(todayISO()); setPayNote(""); navigateTo("payments"); };
   const handleAddPayment = (e) => {
     e.preventDefault();
     const order = orders.find((o) => o.id === payOrderId);
     const amount = round2(Number(payAmount));
-    if (!order) { showToast("Order select karein"); return; }
-    if (amount <= 0) { showToast("Valid payment amount daalein"); return; }
+    if (!order) { showToast("Please select an order."); return; }
+    if (amount <= 0) { showToast("Please enter a valid payment amount."); return; }
     setPayments((prev) => [{ id: makeId("pay"), orderId: order.id, customerId: order.customerId, amount, method: payMethod, date: payDate || todayISO(), note: payNote.trim() }, ...prev]);
-    setPayAmount(""); setPayNote(""); showToast("Payment recorded");
+    setPayAmount(""); setPayNote(""); showToast("Payment recorded.");
   };
-  const handleDeletePayment = (id) => { if (!window.confirm("Delete this payment entry?")) return; setPayments((prev) => prev.filter((p) => p.id !== id)); showToast("Payment deleted"); };
+  const handleDeletePayment = (id) => { if (!window.confirm("Delete this payment entry?")) return; setPayments((prev) => prev.filter((p) => p.id !== id)); showToast("Payment deleted."); };
 
   const openWhatsAppBill = (order) => {
     const cust = customerMap[order.customerId];
     const itemLines = order.items.map((it) => {
-      const naap = itemSummaryText(it);
+      const m = itemSummaryText(it);
       const color = it.color ? ` [${it.color}]` : "";
       const fabric = it.fabricNote ? `\n  Fabric: ${it.fabricNote}` : "";
-      return `- ${it.garment}${color} x${it.qty} = ${money(it.lineTotal, settings.currency)}${naap && naap !== "Standard" ? `\n  (${naap})` : ""}${fabric}`;
+      return `- ${it.garment}${color} x${it.qty} = ${money(it.lineTotal, settings.currency)}${m && m !== "Standard" ? `\n  (${m})` : ""}${fabric}`;
     });
     const lines = [
       `*${settings.shopName}*`, `Order #${order.orderNo}`, cust ? `Customer: ${cust.name}` : "", `Date: ${order.dateReceived} | Delivery: ${order.dateCollected}`, "",
@@ -1160,7 +1160,7 @@ function App() {
     const blob = new Blob([JSON.stringify({ settings, customers, orders, payments, catalog, inventory, visitorRequests, nextOrderNo }, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a"); a.href = url; a.download = `tailor-backup-${todayISO()}.json`; a.click(); URL.revokeObjectURL(url);
-    showToast("Backup JSON downloaded");
+    showToast("Backup JSON downloaded.");
   };
 
   const handleImportBackup = (e) => {
@@ -1170,10 +1170,10 @@ function App() {
     reader.onload = () => {
       try {
         const parsed = JSON.parse(String(reader.result));
-        if (!Array.isArray(parsed.customers) || !Array.isArray(parsed.orders) || !Array.isArray(parsed.payments)) { showToast("Invalid backup file"); return; }
+        if (!Array.isArray(parsed.customers) || !Array.isArray(parsed.orders) || !Array.isArray(parsed.payments)) { showToast("Invalid backup file."); return; }
         applyShopSnapshot(parsed); lastSavedJsonRef.current = "";
-        showToast("Backup restored & syncing to cloud");
-      } catch { showToast("Backup read error"); }
+        showToast("Backup restored and syncing to cloud.");
+      } catch { showToast("Failed to read backup file."); }
     };
     reader.readAsText(file); e.target.value = "";
   };
@@ -1199,8 +1199,8 @@ function App() {
     return (
       <div className="auth-shell">
         <div className="auth-card wide">
-          <div className="auth-brand"><div className="brand-badge">✂️</div><div><h1>Tailor Shop Cloud Setup</h1><p>Supabase keys missing hain</p></div></div>
-          <div className="auth-alert info"><strong>.env.local</strong> (local) ya <strong>Vercel Environment Variables</strong> (live) mein <code>VITE_SUPABASE_URL</code> aur <code>VITE_SUPABASE_ANON_KEY</code> add karke restart / redeploy karein.</div>
+          <div className="auth-brand"><div className="brand-badge">✂️</div><div><h1>Tailor Shop Cloud Setup</h1><p>Supabase keys are missing</p></div></div>
+          <div className="auth-alert info">Add <code>VITE_SUPABASE_URL</code> and <code>VITE_SUPABASE_ANON_KEY</code> to <strong>.env.local</strong> (local) or <strong>Vercel Environment Variables</strong> (live), then restart or redeploy.</div>
         </div>
       </div>
     );
@@ -1215,20 +1215,20 @@ function App() {
       <>
         <div className="auth-shell">
           <div className="auth-card">
-            <div className="auth-brand"><div className="brand-badge">✂️</div><div><h1>Tailor Shop Login</h1><p>Sirf shop owner &amp; staff ke liye (Max {MAX_DEVICES} devices)</p></div></div>
+            <div className="auth-brand"><div className="brand-badge">✂️</div><div><h1>Tailor Shop Login</h1><p>For shop owner &amp; staff only (Max {MAX_DEVICES} devices)</p></div></div>
             {authError && <div className="auth-alert error">{authError}</div>}
             <form onSubmit={handleLogin}>
-              <div className="field"><label>Shop Email ID</label><input type="email" value={authEmail} onChange={(e) => setAuthEmail(e.target.value)} placeholder="Apni shop ID daalein" required /></div>
+              <div className="field"><label>Shop Email</label><input type="email" value={authEmail} onChange={(e) => setAuthEmail(e.target.value)} placeholder="Enter your shop email" required /></div>
               <div className="field">
                 <label>Password</label>
                 <div className="pwd-row">
-                  <input type={showPwd ? "text" : "password"} value={authPassword} onChange={(e) => setAuthPassword(e.target.value)} placeholder="Password daalein" required />
+                  <input type={showPwd ? "text" : "password"} value={authPassword} onChange={(e) => setAuthPassword(e.target.value)} placeholder="Enter your password" required />
                   <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowPwd((v) => !v)}>{showPwd ? "Hide" : "Show"}</button>
                 </div>
               </div>
               <button type="submit" className="btn btn-primary btn-full" disabled={authBusy}>{authBusy ? "Logging in..." : "Login to Shop"}</button>
             </form>
-            <div className="auth-foot">Ek hi ID max <strong>{MAX_DEVICES} devices</strong> par sync hokar chalti hai.</div>
+            <div className="auth-foot">One account stays synced across up to <strong>{MAX_DEVICES} devices</strong>.</div>
           </div>
         </div>
         {toast && <div className="toast no-print">{toast}</div>}
@@ -1242,7 +1242,7 @@ function App() {
         <div className="auth-shell">
           <div className="auth-card wide">
             <div className="auth-brand"><div className="brand-badge">📱</div><div><h1>Device Limit Reached ({MAX_DEVICES}/{MAX_DEVICES})</h1><p>{session.user.email}</p></div></div>
-            <div className="auth-alert error">Ye ID pehle se <strong>{MAX_DEVICES} devices</strong> par active hai. Yahan login karne ke liye kisi 1 purane device ko remove karein:</div>
+            <div className="auth-alert error">This account is already active on <strong>{MAX_DEVICES} devices</strong>. Remove an older device below to sign in here:</div>
             <div className="device-list" style={{ marginBottom: "1rem" }}>
               {deviceBlocked.list.map((d) => (
                 <div key={d.id} className="device-row">
@@ -1380,7 +1380,7 @@ function App() {
           <main className="main-content">
             {localCandidate && (
               <div className="local-banner">
-                <div><strong>Purana local data mila!</strong> Is browser mein <strong>{localCandidate.customers.length} customers</strong>, <strong>{localCandidate.orders.length} orders</strong>, aur <strong>{localCandidate.catalog.length} designs</strong> hain. Cloud ID mein upload karein?</div>
+                <div><strong>Local data found!</strong> This browser has <strong>{localCandidate.customers.length} customers</strong>, <strong>{localCandidate.orders.length} orders</strong>, and <strong>{localCandidate.catalog.length} designs</strong>. Upload to your cloud account?</div>
                 <div className="btn-group">
                   <button type="button" className="btn btn-primary btn-sm" onClick={handleUploadLocalData}>Upload to Cloud</button>
                   <button type="button" className="btn btn-ghost btn-sm" onClick={() => setLocalCandidate(null)}>Skip</button>
@@ -1415,7 +1415,7 @@ function App() {
                 <div className="card">
                   <div className="card-title"><span>Recent Orders</span><button type="button" className="btn btn-ghost btn-sm" onClick={() => navigateTo("orders")}>View All</button></div>
                   {orders.length === 0 ? (
-                    <div className="empty-box">Abhi koi order nahi hai. Pehle <strong>Customer Directory</strong> mein customer add karein, phir <strong>Place an Order</strong> se order banayein.</div>
+                    <div className="empty-box">No orders yet. Add a customer in <strong>Customer Directory</strong> first, then create an order in <strong>Place an Order</strong>.</div>
                   ) : (
                     <div className="table-wrap">
                       <table>
@@ -1449,14 +1449,14 @@ function App() {
                 <div className="page-header">
                   <div>
                     <h2 className="page-title">Gate Entry Approval Mail</h2>
-                    <p className="page-sub">Bahar se aane wale visitor ka naam aur time likhkar 1 click mein compound manager ko mail bhejein</p>
+                    <p className="page-sub">Enter visitor details and arrival time to email the compound manager in one click</p>
                   </div>
                   <button type="button" className="btn btn-ghost" onClick={() => navigateTo("settings")}>Mail Settings</button>
                 </div>
 
                 {!settings.managerEmail && (
                   <div className="mail-alert-bar">
-                    <span><strong>Compound Manager Email set nahi hai.</strong> Ek baar Settings mein Manager / Gate email save kar dein taaki har mail mein automatic aa jaye.</span>
+                    <span><strong>Compound Manager Email is not set.</strong> Save it once in Settings so it auto-fills on every gate entry request.</span>
                     <button type="button" className="btn btn-primary btn-sm" onClick={() => navigateTo("settings")}>Set Manager Email</button>
                   </div>
                 )}
@@ -1469,15 +1469,15 @@ function App() {
                     </h3>
 
                     <div className="field">
-                      <label>Saved Customer (Optional — auto-fill ke liye)</label>
+                      <label>Saved Customer (Optional — auto-fill details)</label>
                       <select value={vCustomerId} onChange={(e) => handlePickVisitorCustomer(e.target.value)}>
-                        <option value="">-- Bahar ka naya visitor / customer --</option>
+                        <option value="">-- New / external visitor --</option>
                         {customers.map((c) => <option key={c.id} value={c.id}>{c.name} {c.phone ? `(${c.phone})` : ""}</option>)}
                       </select>
                     </div>
 
                     <div className="form-row">
-                      <div className="field"><label>Visitor Full Name *</label><input autoComplete="off" value={vName} onChange={(e) => setVName(e.target.value)} placeholder="e.g. Rahul Sharma" required /></div>
+                      <div className="field"><label>Visitor Full Name *</label><input autoComplete="off" value={vName} onChange={(e) => setVName(e.target.value)} placeholder="Enter full name" required /></div>
                       <div className="field"><label>Visitor Phone</label><input autoComplete="off" value={vPhone} onChange={(e) => setVPhone(e.target.value)} placeholder="e.g. 05xxxxxxxx" /></div>
                     </div>
 
@@ -1497,7 +1497,7 @@ function App() {
                     </div>
 
                     <div className="form-row">
-                      <div className="field"><label>ID / Iqama Ref (Optional)</label><input autoComplete="off" value={vIdRef} onChange={(e) => setVIdRef(e.target.value)} placeholder="Last 4 digits ya ID no." /></div>
+                      <div className="field"><label>ID / Iqama Ref (Optional)</label><input autoComplete="off" value={vIdRef} onChange={(e) => setVIdRef(e.target.value)} placeholder="Last 4 digits or ID number" /></div>
                       <div className="field"><label>Vehicle / Plate No. (Optional)</label><input autoComplete="off" value={vVehicle} onChange={(e) => setVVehicle(e.target.value)} placeholder="e.g. ABC 1234" /></div>
                     </div>
 
@@ -1520,7 +1520,7 @@ function App() {
                   </div>
 
                   <div className="card">
-                    <h3 className="card-title">Live English Mail Preview</h3>
+                    <h3 className="card-title">Live Email Preview</h3>
                     <div className="mail-preview-box">
                       <div className="mail-preview-meta">
                         <div><strong>To:</strong> {effectiveVisitorTo || <span className="text-danger">Not set (add in Settings or form)</span>}</div>
@@ -1530,7 +1530,7 @@ function App() {
                       <div className="mail-preview-body">{liveVisitorDraft.body}</div>
                     </div>
                     <p className="field-hint" style={{ marginTop: "0.65rem" }}>
-                      <strong>Save &amp; Send Mail</strong> aapke phone/PC ka Mail app pre-filled kholega — wahan bas 1 tap Send dabana hai. Laptop Chrome mein Gmail use karte hain to <strong>Open in Gmail</strong> click karein.
+                      <strong>Save &amp; Send Mail</strong> opens your default email app pre-filled — just tap Send. If you use Gmail in your browser, click <strong>Open in Gmail</strong>.
                     </p>
                   </div>
                 </div>
@@ -1543,7 +1543,7 @@ function App() {
                     <input type="search" autoComplete="off" value={vSearch} onChange={(e) => setVSearch(e.target.value)} placeholder="Search visitor name, phone, vehicle, purpose, or date..." />
                   </div>
                   {filteredVisitors.length === 0 ? (
-                    <div className="empty-box">Abhi koi gate entry request save nahi hai.</div>
+                    <div className="empty-box">No gate entry requests saved yet.</div>
                   ) : (
                     <div className="table-wrap">
                       <table>
@@ -1590,12 +1590,12 @@ function App() {
             {tab === "newOrder" && (
               <>
                 <div className="page-header">
-                  <div><h2 className="page-title">Place an Order #{nextOrderNo}</h2><p className="page-sub">Har garment ka apna card, alag naap, material, color aur kapda photo</p></div>
+                  <div><h2 className="page-title">Place an Order #{nextOrderNo}</h2><p className="page-sub">Each garment has its own card, measurements, materials, color, and fabric photo</p></div>
                   <button type="button" className="btn btn-ghost" onClick={() => navigateTo("orders")}>View Orders</button>
                 </div>
 
                 {customers.length === 0 ? (
-                  <div className="card empty-box">Order banane se pehle kam se kam 1 customer add karein.<div style={{ marginTop: "0.8rem" }}><button type="button" className="btn btn-primary" onClick={() => navigateTo("customers")}>Go to Customer Directory</button></div></div>
+                  <div className="card empty-box">Please add at least 1 customer before placing an order.<div style={{ marginTop: "0.8rem" }}><button type="button" className="btn btn-primary" onClick={() => navigateTo("customers")}>Go to Customer Directory</button></div></div>
                 ) : (
                   <>
                     <div className="card" style={{ marginBottom: "1rem" }}>
@@ -1645,9 +1645,9 @@ function App() {
                           <div className="naap-section-head">
                             <span className="naap-section-label">Measurements for this garment (inches)</span>
                             <div className="btn-group">
-                              <button type="button" className="btn btn-ghost btn-sm" onClick={() => handleLoadLastNaapForCard(card.id, g.id)}>Load Last Naap</button>
+                              <button type="button" className="btn btn-ghost btn-sm" onClick={() => handleLoadLastMeasurementsForCard(card.id, g.id)}>Load Last Measurements</button>
                               {Object.values(card.parts || {}).some((v) => String(v || "").trim() !== "") && (
-                                <button type="button" className="btn btn-ghost btn-sm" onClick={() => updateCard(card.id, { parts: {} })}>Clear Naap</button>
+                                <button type="button" className="btn btn-ghost btn-sm" onClick={() => updateCard(card.id, { parts: {} })}>Clear Measurements</button>
                               )}
                             </div>
                           </div>
@@ -1667,7 +1667,7 @@ function App() {
                               <button type="button" className="add-material-btn" onClick={() => handleAddMaterialRow(card.id)}>+ Add Material</button>
                             </div>
                             {(card.materials || []).length === 0 ? (
-                              <div className="field-hint">Optional — thread, button, zipper ya lining track karne ke liye <strong>+ Add Material</strong> click karein.</div>
+                              <div className="field-hint">Optional — click <strong>+ Add Material</strong> to track thread, buttons, zippers, or lining.</div>
                             ) : (
                               (card.materials || []).map((mat) => (
                                 <div key={mat.id} className="inv-row">
@@ -1685,19 +1685,19 @@ function App() {
 
                           <div className="fabric-box">
                             <div className="fabric-box-head">
-                              <span>Kapda / Catalog Photo (Optional)</span>
+                              <span>Fabric / Catalog Photo (Optional)</span>
                               <div className="btn-group">
                                 <button type="button" className="btn btn-primary btn-sm" onClick={() => { photoTargetCardRef.current = card.id; itemCameraRef.current?.click(); }}>Camera Photo</button>
                                 <button type="button" className="btn btn-ghost btn-sm" onClick={() => { photoTargetCardRef.current = card.id; itemGalleryRef.current?.click(); }}>Gallery</button>
                               </div>
                             </div>
-                            <input className="inline-input" value={card.fabricNote || ""} onChange={(e) => updateCard(card.id, { fabricNote: e.target.value })} placeholder="Catalog page / kapda note (e.g. Raymond Navy Check, Pg 14)" />
+                            <input className="inline-input" value={card.fabricNote || ""} onChange={(e) => updateCard(card.id, { fabricNote: e.target.value })} placeholder="Catalog page / fabric note (e.g. Raymond Navy Check, Pg 14)" />
                             {card.photo && (
                               <div className="fabric-preview-row">
                                 <button type="button" className="order-thumb-btn" onClick={() => setPhotoPreview({ title: `Garment #${idx + 1} · ${g.name}`, note: card.fabricNote || "", src: card.photo })}>
                                   <img src={card.photo} alt="Fabric" className="order-thumb" />
                                 </button>
-                                <div style={{ flex: 1, fontSize: "0.82rem" }}><strong>Photo attached</strong><div className="muted">Bada dekhne ke liye photo par tap karein</div></div>
+                                <div style={{ flex: 1, fontSize: "0.82rem" }}><strong>Photo attached</strong><div className="muted">Tap the photo to view full size</div></div>
                                 <button type="button" className="btn btn-danger btn-sm" onClick={() => updateCard(card.id, { photo: "" })}>Remove</button>
                               </div>
                             )}
@@ -1745,12 +1745,12 @@ function App() {
             {tab === "deliverOrders" && (
               <>
                 <div className="page-header">
-                  <div><h2 className="page-title">Close / Deliver Order ({activeOrders.length})</h2><p className="page-sub">Ready mark karein, customer ko 1-click Ready Mail bhejein, payment lein ya Delivered close karein</p></div>
+                  <div><h2 className="page-title">Close / Deliver Order ({activeOrders.length})</h2><p className="page-sub">Mark orders ready, send one-click Ready emails, collect payments, or close deliveries</p></div>
                   <button type="button" className="btn btn-primary" onClick={() => openNewOrderFor("")}>+ Place an Order</button>
                 </div>
                 <div className="card">
                   {activeOrders.length === 0 ? (
-                    <div className="empty-box">Saare orders delivered hain!</div>
+                    <div className="empty-box">All orders have been delivered!</div>
                   ) : (
                     <div className="table-wrap">
                       <table>
@@ -1795,7 +1795,7 @@ function App() {
                 <div className="page-header">
                   <div>
                     <h2 className="page-title">{tab === "ordersByStatus" ? "Orders by Status" : "Search Orders"}</h2>
-                    <p className="page-sub">Status update karein, kapda photo dekhein, 1-click Ready Mail ya bill bhejein</p>
+                    <p className="page-sub">Update order statuses, view fabric photos, send Ready emails, or print bills</p>
                   </div>
                   <button type="button" className="btn btn-primary" onClick={() => openNewOrderFor("")}>+ Place an Order</button>
                 </div>
@@ -1848,7 +1848,7 @@ function App() {
             {tab === "ordersByDate" && (
               <>
                 <div className="page-header">
-                  <div><h2 className="page-title">Orders by Date</h2><p className="page-sub">Delivery ya booking date ke hisaab se orders dekhein</p></div>
+                  <div><h2 className="page-title">Orders by Date</h2><p className="page-sub">Filter orders by delivery or booking date</p></div>
                   <div className="btn-group">
                     <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDateFilterValue(todayISO())}>Today</button>
                     <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDateFilterValue("")}>All Dates</button>
@@ -1868,7 +1868,7 @@ function App() {
                       <input type="date" value={dateFilterValue} onChange={(e) => setDateFilterValue(e.target.value)} />
                     </div>
                   </div>
-                  {ordersByDateList.length === 0 ? <div className="empty-box">Is date par koi order nahi hai.</div> : (
+                  {ordersByDateList.length === 0 ? <div className="empty-box">No orders found for this date.</div> : (
                     <div className="table-wrap">
                       <table>
                         <thead><tr><th>Order #</th><th>Customer</th><th>Received</th><th>Delivery</th><th>Status</th><th className="text-right">Total</th><th className="text-right">Balance</th><th>Actions</th></tr></thead>
@@ -1899,15 +1899,15 @@ function App() {
 
             {tab === "customers" && (
               <>
-                <div className="page-header"><div><h2 className="page-title">Customer Directory</h2><p className="page-sub">Email add karein taaki Order Ready mail 1 click mein chala jaye</p></div></div>
+                <div className="page-header"><div><h2 className="page-title">Customer Directory</h2><p className="page-sub">Add customer emails to send Order Ready notifications in one click</p></div></div>
                 <div className="split-grid">
                   <form className="card" onSubmit={handleSaveCustomer} autoComplete="off">
                     <h3 className="card-title">{editingCustomerId ? "Edit Customer" : "Add Customer"}</h3>
                     <div className="field"><label>Name *</label><input name="cust-name" autoComplete="off" value={cName} onChange={(e) => setCName(e.target.value)} placeholder="Customer name" required /></div>
-                    <div className="field"><label>Email ID (Order Ready Mail ke liye)</label><input type="email" name="cust-email" autoComplete="off" value={cEmail} onChange={(e) => setCEmail(e.target.value)} placeholder="customer@example.com" /></div>
+                    <div className="field"><label>Email Address (for Order Ready mail)</label><input type="email" name="cust-email" autoComplete="off" value={cEmail} onChange={(e) => setCEmail(e.target.value)} placeholder="customer@example.com" /></div>
                     <div className="field"><label>Phone / WhatsApp</label><input name="cust-phone" autoComplete="off" value={cPhone} onChange={(e) => setCPhone(e.target.value)} placeholder="e.g. 05xxxxxxxx" /></div>
                     <div className="field"><label>Villa / Apt / Address</label><input name="cust-addr" autoComplete="off" value={cAddress} onChange={(e) => setCAddress(e.target.value)} placeholder="Villa / Street / Outside Compound" /></div>
-                    <div className="field"><label>Notes</label><textarea rows={3} value={cNotes} onChange={(e) => setCNotes(e.target.value)} placeholder="Fitting preference..." /></div>
+                    <div className="field"><label>Notes</label><textarea rows={3} value={cNotes} onChange={(e) => setCNotes(e.target.value)} placeholder="Fitting preferences..." /></div>
                     <div className="btn-group">
                       <button type="submit" className="btn btn-success">{editingCustomerId ? "Update Customer" : "Save Customer"}</button>
                       {editingCustomerId && <button type="button" className="btn btn-ghost" onClick={resetCustomerForm}>Cancel</button>}
@@ -2030,7 +2030,7 @@ function App() {
 
             {tab === "inventory" && (
               <>
-                <div className="page-header"><div><h2 className="page-title">Fabric &amp; Inventory ({inventory.length})</h2><p className="page-sub">Thread, buttons, zipper aur lining stock — order ke saath auto-deduct hota hai</p></div></div>
+                <div className="page-header"><div><h2 className="page-title">Fabric &amp; Inventory ({inventory.length})</h2><p className="page-sub">Track thread, buttons, zippers, and lining — stock auto-deducts when orders are saved</p></div></div>
                 <div className="split-grid">
                   <form className="card" onSubmit={handleSaveInventory} autoComplete="off">
                     <h3 className="card-title">{invEditingId ? "Edit Material" : "Add Material"}</h3>
@@ -2046,7 +2046,7 @@ function App() {
                   </form>
                   <div className="card">
                     <h3 className="card-title">Stock List</h3>
-                    {inventory.length === 0 ? <div className="empty-box">Abhi koi material added nahi hai.</div> : (
+                    {inventory.length === 0 ? <div className="empty-box">No materials in stock yet.</div> : (
                       <div className="table-wrap">
                         <table>
                           <thead><tr><th>Material</th><th className="text-right">In Stock</th><th>Unit</th><th>Status</th><th>Actions</th></tr></thead>
@@ -2087,8 +2087,8 @@ function App() {
                       <div className="field"><label>Type</label><select value={catGender} onChange={(e) => setCatGender(e.target.value)}><option value="Gents">Gents</option><option value="Ladies">Ladies</option></select></div>
                     </div>
                     <div className="form-row">
-                      <div className="field"><label>Upload Photo</label><input ref={catalogFileRef} type="file" accept="image/*" onChange={handleCatalogImageFile} /><span className="field-hint">Auto-compressed JPEG cloud mein sync hota hai.</span></div>
-                      <div className="field"><label>Ya Image URL Paste Karein</label><input value={catImage.startsWith("data:") ? "" : catImage} onChange={(e) => setCatImage(e.target.value)} placeholder="https://... (optional)" /></div>
+                      <div className="field"><label>Upload Photo</label><input ref={catalogFileRef} type="file" accept="image/*" onChange={handleCatalogImageFile} /><span className="field-hint">Auto-compressed JPEG synced to the cloud.</span></div>
+                      <div className="field"><label>Or Paste Image URL</label><input value={catImage.startsWith("data:") ? "" : catImage} onChange={(e) => setCatImage(e.target.value)} placeholder="https://... (optional)" /></div>
                     </div>
                     {catImage && (
                       <div className="upload-preview" style={{ marginBottom: "0.8rem" }}>
@@ -2111,7 +2111,7 @@ function App() {
                     <div className="field no-mb"><select value={catCategoryFilter} onChange={(e) => setCatCategoryFilter(e.target.value)}><option value="All">All Categories</option>{CATALOG_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}</select></div>
                   </div>
                 </div>
-                {filteredCatalog.length === 0 ? <div className="card empty-box">Is filter mein koi design nahi hai. <strong>+ Add Design</strong> se upload karein.</div> : (
+                {filteredCatalog.length === 0 ? <div className="card empty-box">No designs match this filter. Click <strong>+ Add Design</strong> to upload one.</div> : (
                   <div className="catalog-grid">
                     {filteredCatalog.map((item) => (
                       <div key={item.id} className="catalog-card">
@@ -2138,7 +2138,7 @@ function App() {
 
             {tab === "payments" && (
               <>
-                <div className="page-header"><div><h2 className="page-title">Payments</h2><p className="page-sub">Advance ya baaki balance entry</p></div></div>
+                <div className="page-header"><div><h2 className="page-title">Payments</h2><p className="page-sub">Record advance or remaining balance payments</p></div></div>
                 <div className="split-grid">
                   <form className="card" onSubmit={handleAddPayment}>
                     <h3 className="card-title">Record Payment</h3>
@@ -2154,7 +2154,7 @@ function App() {
                       <div className="field"><label>Method</label><select value={payMethod} onChange={(e) => setPayMethod(e.target.value)}><option value="Cash">Cash</option><option value="UPI / Transfer">UPI / Transfer</option><option value="Card">Card</option></select></div>
                       <div className="field"><label>Date</label><input type="date" value={payDate} onChange={(e) => setPayDate(e.target.value)} /></div>
                     </div>
-                    <div className="field"><label>Note</label><input value={payNote} onChange={(e) => setPayNote(e.target.value)} placeholder="Final balance, partial pay..." /></div>
+                    <div className="field"><label>Note</label><input value={payNote} onChange={(e) => setPayNote(e.target.value)} placeholder="Final balance, partial payment..." /></div>
                     <button type="submit" className="btn btn-success">Save Payment</button>
                   </form>
                   <div className="card">
@@ -2176,13 +2176,13 @@ function App() {
 
             {tab === "settings" && (
               <>
-                <div className="page-header"><div><h2 className="page-title">Shop Settings &amp; Account</h2><p className="page-sub">Shop details, compound mail setup, devices ({devices.length}/{MAX_DEVICES}) aur backup</p></div></div>
+                <div className="page-header"><div><h2 className="page-title">Shop Settings &amp; Account</h2><p className="page-sub">Shop details, compound email setup, devices ({devices.length}/{MAX_DEVICES}), and backups</p></div></div>
                 <div className="split-grid">
                   <div className="stack-col">
                     <div className="card">
                       <h3 className="card-title">Shop Details</h3>
                       <div className="field"><label>Shop Name</label><input value={settings.shopName} onChange={(e) => setSettings((s) => ({ ...s, shopName: e.target.value }))} /></div>
-                      <div className="field"><label>Shop Phone</label><input value={settings.phone} onChange={(e) => setSettings((s) => ({ ...s, phone: e.target.value }))} placeholder="Printed on bill & emails" /></div>
+                      <div className="field"><label>Shop Phone</label><input value={settings.phone} onChange={(e) => setSettings((s) => ({ ...s, phone: e.target.value }))} placeholder="Printed on bills & emails" /></div>
                       <div className="field"><label>Shop Timings</label><input value={settings.shopTimings || ""} onChange={(e) => setSettings((s) => ({ ...s, shopTimings: e.target.value }))} placeholder="e.g. 10:00 AM - 9:00 PM" /></div>
                       <div className="field"><label>Address / Compound Building</label><textarea rows={2} value={settings.address} onChange={(e) => setSettings((s) => ({ ...s, address: e.target.value }))} placeholder="e.g. Shop #4, American Compound" /></div>
                       <div className="form-row">
@@ -2194,7 +2194,7 @@ function App() {
 
                     <div className="card">
                       <h3 className="card-title">Compound &amp; Mail Settings</h3>
-                      <div className="field"><label>Compound Manager / Gate Email *</label><input type="email" value={settings.managerEmail || ""} onChange={(e) => setSettings((s) => ({ ...s, managerEmail: e.target.value }))} placeholder="manager@compound.com" /><span className="field-hint">Har Gate Entry approval mail automatically is email par jayega.</span></div>
+                      <div className="field"><label>Compound Manager / Gate Email *</label><input type="email" value={settings.managerEmail || ""} onChange={(e) => setSettings((s) => ({ ...s, managerEmail: e.target.value }))} placeholder="manager@compound.com" /><span className="field-hint">All gate entry approval emails will be sent to this address automatically.</span></div>
                       <div className="field"><label>CC / Security Desk Email (Optional)</label><input type="email" value={settings.securityEmail || ""} onChange={(e) => setSettings((s) => ({ ...s, securityEmail: e.target.value }))} placeholder="security@compound.com" /></div>
                       <div className="field"><label>Email Greeting Name</label><input value={settings.managerName || ""} onChange={(e) => setSettings((s) => ({ ...s, managerName: e.target.value }))} placeholder="Compound Manager / Security Team" /></div>
                       <div className="field"><label>Email Signature (Optional)</label><input value={settings.emailSignature || ""} onChange={(e) => setSettings((s) => ({ ...s, emailSignature: e.target.value }))} placeholder="e.g. Master Tailor, Building 3" /></div>
@@ -2215,7 +2215,7 @@ function App() {
                       <div className="card-title"><span>Connected Devices ({devices.length}/{MAX_DEVICES})</span><button type="button" className="btn btn-ghost btn-sm" onClick={handleManualSync}>Refresh</button></div>
                       <p className="page-sub" style={{ marginBottom: "0.75rem" }}>Last synced: {formatDateTime(lastSyncedAt)}</p>
                       <div className="form-row" style={{ marginBottom: "0.9rem" }}>
-                        <div className="field no-mb"><label>Is device ka naam</label><input value={deviceLabelInput} onChange={(e) => setDeviceLabelInput(e.target.value)} placeholder="e.g. Papa Phone / Shop Laptop" /></div>
+                        <div className="field no-mb"><label>Device Name</label><input value={deviceLabelInput} onChange={(e) => setDeviceLabelInput(e.target.value)} placeholder="e.g. Shop Laptop / Manager Phone" /></div>
                         <div className="field no-mb" style={{ justifyContent: "flex-end" }}><button type="button" className="btn btn-primary" onClick={handleRenameCurrentDevice}>Save Name</button></div>
                       </div>
                       <div className="device-list">
@@ -2232,7 +2232,7 @@ function App() {
                     </div>
                     <div className="card">
                       <h3 className="card-title">Backup &amp; Restore</h3>
-                      <p className="page-sub" style={{ marginBottom: "0.9rem" }}>Data cloud mein save hota hai. Extra safety ke liye JSON backup download ya restore karein.</p>
+                      <p className="page-sub" style={{ marginBottom: "0.9rem" }}>All data is saved automatically to the cloud. You can also download or restore a JSON backup for extra safety.</p>
                       <div className="btn-group">
                         <button type="button" className="btn btn-primary" onClick={handleExportBackup}>Download Backup (.json)</button>
                         <button type="button" className="btn btn-ghost" onClick={() => fileInputRef.current?.click()}>Restore Backup (.json)</button>
@@ -2277,7 +2277,7 @@ function App() {
               </div>
               <div className="receipt-order-num">ORDER #{receiptOrder.orderNo}</div>
               <table className="receipt-table">
-                <thead><tr><th>Item / Naap</th><th className="text-right">Qty</th><th className="text-right">Rate</th><th className="text-right">Total</th></tr></thead>
+                <thead><tr><th>Item / Measurements</th><th className="text-right">Qty</th><th className="text-right">Rate</th><th className="text-right">Total</th></tr></thead>
                 <tbody>
                   {receiptOrder.items.map((it) => (
                     <tr key={it.id}>
