@@ -4,6 +4,7 @@ import { isSupabaseConfigured, supabase } from "./supabaseClient";
 const STORAGE_KEY = "custom_tailor_shop_v1";
 const DEVICE_ID_KEY = "tailor_device_id_v1";
 const MAX_DEVICES = 4;
+const USERNAME_DOMAIN = "tailorshop.app";
 
 const DEFAULT_SETTINGS = {
   shopName: "Tailor Shop",
@@ -51,6 +52,23 @@ const addDaysISO = (days) => { const d = new Date(); d.setDate(d.getDate() + day
 const makeId = (p) => `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 const statusBadgeClass = (s) => s === "Ready" ? "badge badge-ready" : s === "In Progress" ? "badge badge-progress" : s === "Delivered" ? "badge badge-delivered" : "badge badge-pending";
 const visitorBadgeClass = (s) => s === "Approved" ? "badge badge-approved" : s === "Entered" ? "badge badge-entered" : s === "Mail Sent" ? "badge badge-sent" : s === "Cancelled" ? "badge badge-cancelled" : "badge badge-pending";
+
+function usernameToEmail(input) {
+  const clean = String(input || "").trim().toLowerCase();
+  if (!clean) return "";
+  if (clean.includes("@")) return clean;
+  return `${clean}@${USERNAME_DOMAIN}`;
+}
+
+function formatAccountName(email) {
+  const clean = String(email || "").trim();
+  if (!clean) return "";
+  const lower = clean.toLowerCase();
+  if (lower.endsWith(`@${USERNAME_DOMAIN}`)) {
+    return clean.slice(0, -(USERNAME_DOMAIN.length + 1)).toUpperCase();
+  }
+  return clean;
+}
 
 function getDeviceId() {
   try {
@@ -255,7 +273,7 @@ function App() {
 
   // Auth & Cloud Sync
   const [session, setSession] = useState(undefined);
-  const [authEmail, setAuthEmail] = useState("");
+  const [authUsername, setAuthUsername] = useState("");
   const [authPassword, setAuthPassword] = useState("");
   const [showPwd, setShowPwd] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
@@ -548,13 +566,31 @@ function App() {
 
   // Auth & Cloud Actions
   const handleLogin = async (e) => {
-    e.preventDefault(); setAuthError(""); setAuthBusy(true);
+    e.preventDefault();
+    setAuthError("");
+    const cleaned = authUsername.trim();
+    if (!cleaned) {
+      setAuthError("Please enter your username.");
+      return;
+    }
+    if (!cleaned.includes("@") && !/^[a-zA-Z0-9._-]{3,}$/.test(cleaned)) {
+      setAuthError("Username can only use letters, numbers, dots, underscores, or hyphens (min 3 characters).");
+      return;
+    }
+    setAuthBusy(true);
     try {
-      const { error } = await supabase.auth.signInWithPassword({ email: authEmail.trim(), password: authPassword });
+      const { error } = await supabase.auth.signInWithPassword({
+        email: usernameToEmail(cleaned),
+        password: authPassword,
+      });
       if (error) throw error;
       setAuthPassword("");
-    } catch (err) { setAuthError(err?.message || "Invalid email address or password."); }
-    finally { setAuthBusy(false); }
+    } catch (err) {
+      const msg = String(err?.message || "");
+      setAuthError(msg.toLowerCase().includes("invalid login credentials") ? "Invalid username or password." : (msg || "Invalid username or password."));
+    } finally {
+      setAuthBusy(false);
+    }
   };
 
   const handleChangePasswordInSettings = async (e) => {
@@ -1218,11 +1254,30 @@ function App() {
             <div className="auth-brand"><div className="brand-badge">✂️</div><div><h1>Tailor Shop Login</h1><p>For shop owner &amp; staff only (Max {MAX_DEVICES} devices)</p></div></div>
             {authError && <div className="auth-alert error">{authError}</div>}
             <form onSubmit={handleLogin}>
-              <div className="field"><label>Shop Email</label><input type="email" value={authEmail} onChange={(e) => setAuthEmail(e.target.value)} placeholder="Enter your shop email" required /></div>
+              <div className="field">
+                <label>Username</label>
+                <input
+                  type="text"
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={authUsername}
+                  onChange={(e) => setAuthUsername(e.target.value)}
+                  placeholder="Enter your username"
+                  required
+                />
+              </div>
               <div className="field">
                 <label>Password</label>
                 <div className="pwd-row">
-                  <input type={showPwd ? "text" : "password"} value={authPassword} onChange={(e) => setAuthPassword(e.target.value)} placeholder="Enter your password" required />
+                  <input
+                    type={showPwd ? "text" : "password"}
+                    autoComplete="current-password"
+                    value={authPassword}
+                    onChange={(e) => setAuthPassword(e.target.value)}
+                    placeholder="Enter your password"
+                    required
+                  />
                   <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowPwd((v) => !v)}>{showPwd ? "Hide" : "Show"}</button>
                 </div>
               </div>
@@ -1236,12 +1291,14 @@ function App() {
     );
   }
 
+  const accountLabel = formatAccountName(session.user.email);
+
   if (deviceBlocked) {
     return (
       <>
         <div className="auth-shell">
           <div className="auth-card wide">
-            <div className="auth-brand"><div className="brand-badge">📱</div><div><h1>Device Limit Reached ({MAX_DEVICES}/{MAX_DEVICES})</h1><p>{session.user.email}</p></div></div>
+            <div className="auth-brand"><div className="brand-badge">📱</div><div><h1>Device Limit Reached ({MAX_DEVICES}/{MAX_DEVICES})</h1><p>{accountLabel}</p></div></div>
             <div className="auth-alert error">This account is already active on <strong>{MAX_DEVICES} devices</strong>. Remove an older device below to sign in here:</div>
             <div className="device-list" style={{ marginBottom: "1rem" }}>
               {deviceBlocked.list.map((d) => (
@@ -1265,7 +1322,7 @@ function App() {
         <div className="auth-shell">
           <div className="auth-card" style={{ textAlign: "center" }}>
             <h2>Syncing Shop Data...</h2>
-            <p className="muted" style={{ marginTop: "0.4rem" }}>{session.user.email}</p>
+            <p className="muted" style={{ marginTop: "0.4rem" }}>{accountLabel}</p>
             {syncState === "error" && (
               <div style={{ marginTop: "1rem", justifyContent: "center" }} className="btn-group">
                 <button type="button" className="btn btn-primary" onClick={() => loadCloudData(session.user, { isInitial: true })}>Retry</button>
@@ -1334,7 +1391,7 @@ function App() {
             <div className="brand-badge">✂️</div>
             <div>
               <h1>{settings.shopName}</h1>
-              <span>{session.user.email}</span>
+              <span>{accountLabel}</span>
             </div>
           </div>
 
@@ -2203,7 +2260,7 @@ function App() {
 
                     <form className="card" onSubmit={handleChangePasswordInSettings}>
                       <h3 className="card-title">Change Password</h3>
-                      <div className="field"><label>Logged in as</label><input value={session.user.email || ""} disabled /></div>
+                      <div className="field"><label>Username</label><input value={accountLabel} disabled /></div>
                       <div className="field"><label>New Password</label><input type="password" value={newPwd} onChange={(e) => setNewPwd(e.target.value)} placeholder="Min 6 characters" required /></div>
                       <div className="field"><label>Confirm New Password</label><input type="password" value={confirmNewPwd} onChange={(e) => setConfirmNewPwd(e.target.value)} required /></div>
                       <button type="submit" className="btn btn-primary" disabled={pwdBusy}>{pwdBusy ? "Updating..." : "Update Password"}</button>
