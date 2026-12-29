@@ -5,7 +5,18 @@ const STORAGE_KEY = "custom_tailor_shop_v1";
 const DEVICE_ID_KEY = "tailor_device_id_v1";
 const MAX_DEVICES = 4;
 
-const DEFAULT_SETTINGS = { shopName: "Tailor Shop", phone: "", address: "", currency: "₹", countryCode: "91" };
+const DEFAULT_SETTINGS = {
+  shopName: "Tailor Shop",
+  phone: "",
+  address: "",
+  currency: "SAR",
+  countryCode: "966",
+  managerEmail: "",
+  securityEmail: "",
+  managerName: "Compound Manager / Security Team",
+  shopTimings: "10:00 AM - 9:00 PM",
+  emailSignature: "",
+};
 
 const DEFAULT_INVENTORY = [
   { id: "inv-thread-cream", name: "Cream Thread", qty: 30, unit: "Pieces" },
@@ -30,13 +41,16 @@ const GARMENTS = [
 const CATALOG_CATEGORIES = ["Pant / Trouser", "Shirt", "Coat / Blazer", "Formal Wear", "Kurta / Thobe", "Suit / Kurti", "Dress / Skirt"];
 const UNIT_OPTIONS = ["Pieces", "Meters", "Yards", "Spools", "Sets", "Packs"];
 const STATUS_OPTIONS = ["Pending", "In Progress", "Ready", "Delivered"];
+const VISITOR_STATUS_OPTIONS = ["Pending", "Mail Sent", "Approved", "Entered", "Cancelled"];
+const VISITOR_PURPOSES = ["Order Fitting", "Order Pickup", "New Measurement", "Fabric Selection", "Delivery / Supplier", "Guest / Meeting"];
 
 const round2 = (v) => Math.round(((Number(v) || 0) + Number.EPSILON) * 100) / 100;
-const money = (v, c) => `${c}${round2(v).toFixed(2)}`;
+const money = (v, c) => `${c} ${round2(v).toFixed(2)}`;
 const todayISO = () => new Date().toISOString().slice(0, 10);
 const addDaysISO = (days) => { const d = new Date(); d.setDate(d.getDate() + days); return d.toISOString().slice(0, 10); };
 const makeId = (p) => `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 const statusBadgeClass = (s) => s === "Ready" ? "badge badge-ready" : s === "In Progress" ? "badge badge-progress" : s === "Delivered" ? "badge badge-delivered" : "badge badge-pending";
+const visitorBadgeClass = (s) => s === "Approved" ? "badge badge-approved" : s === "Entered" ? "badge badge-entered" : s === "Mail Sent" ? "badge badge-sent" : s === "Cancelled" ? "badge badge-cancelled" : "badge badge-pending";
 
 function getDeviceId() {
   try {
@@ -56,6 +70,16 @@ function detectDeviceName() {
 function formatDateTime(iso) {
   if (!iso) return "-";
   try { return new Date(iso).toLocaleString(); } catch { return iso; }
+}
+
+function formatTime12(time24) {
+  if (!time24 || !time24.includes(":")) return "";
+  const [hStr, mStr] = time24.split(":");
+  const h = Number(hStr);
+  if (Number.isNaN(h)) return time24;
+  const ampm = h >= 12 ? "PM" : "AM";
+  const h12 = h % 12 || 12;
+  return `${h12}:${mStr} ${ampm}`;
 }
 
 function buildBarcodePattern(code) {
@@ -83,6 +107,106 @@ function itemSummaryText(it) {
 
 const getOrderPhotos = (o) => (o?.items || []).filter((it) => Boolean(it?.photo));
 
+function buildMailtoHref(to, subject, body, cc = "") {
+  const params = [];
+  if (cc && cc.trim()) params.push(`cc=${encodeURIComponent(cc.trim())}`);
+  if (subject) params.push(`subject=${encodeURIComponent(subject)}`);
+  if (body) params.push(`body=${encodeURIComponent(body.replace(/\r?\n/g, "\r\n"))}`);
+  return `mailto:${encodeURIComponent((to || "").trim())}${params.length ? `?${params.join("&")}` : ""}`;
+}
+
+function buildGmailWebHref(to, subject, body, cc = "") {
+  const params = ["view=cm", "fs=1"];
+  if (to && to.trim()) params.push(`to=${encodeURIComponent(to.trim())}`);
+  if (cc && cc.trim()) params.push(`cc=${encodeURIComponent(cc.trim())}`);
+  if (subject) params.push(`su=${encodeURIComponent(subject)}`);
+  if (body) params.push(`body=${encodeURIComponent(body)}`);
+  return `https://mail.google.com/mail/?${params.join("&")}`;
+}
+
+function composeVisitorEmail(v, settings) {
+  const shop = settings.shopName || "Tailor Shop";
+  const timeTxt = formatTime12(v.visitTime);
+  const whenTxt = `${v.visitDate || todayISO()}${timeTxt ? ` at ${timeTxt}` : ""}`;
+  const subject = `Gate Entry Approval Request - ${v.name || "Visitor"} (${whenTxt})`;
+  const detailLines = [
+    `- Visitor Name: ${v.name || "-"}`,
+    `- Visit Date: ${v.visitDate || "-"}`,
+    timeTxt ? `- Expected Arrival Time: ${timeTxt}` : "",
+    `- Number of Visitors: ${v.count || "1"}`,
+    `- Purpose of Visit: ${v.purpose || "Shop Visit"}`,
+    v.phone ? `- Contact Number: ${v.phone}` : "",
+    v.idRef ? `- ID / Iqama Ref: ${v.idRef}` : "",
+    v.vehicle ? `- Vehicle Plate No.: ${v.vehicle}` : "",
+    v.orderNo ? `- Order Reference: #${String(v.orderNo).replace(/^#/, "")}` : "",
+    v.note ? `- Notes: ${v.note}` : "",
+  ].filter(Boolean);
+
+  const footerLines = [
+    settings.emailSignature || shop,
+    settings.address || "",
+    settings.phone ? `Phone: ${settings.phone}` : "",
+  ].filter(Boolean);
+
+  const body = [
+    `Dear ${settings.managerName || "Compound Manager / Security Team"},`,
+    "",
+    `I kindly request gate entry approval for the following visitor coming to ${shop}:`,
+    "",
+    ...detailLines,
+    "",
+    "Please approve the gate pass at your earliest convenience. Let us know if any further details are required.",
+    "",
+    "Thank you and best regards,",
+    ...footerLines,
+  ].join("\n");
+
+  return { subject, body };
+}
+
+function composeOrderReadyEmail(order, cust, paidAmount, balanceDue, settings) {
+  const shop = settings.shopName || "Tailor Shop";
+  const subject = `Your Order #${order.orderNo} is Ready for Pickup - ${shop}`;
+  const itemLines = (order.items || []).map((it) => {
+    const color = it.color ? ` (${it.color})` : "";
+    const fabric = it.fabricNote ? ` | Fabric: ${it.fabricNote}` : "";
+    return `- ${it.garment}${color} x${it.qty} = ${money(it.lineTotal, settings.currency)}${fabric}`;
+  });
+  const infoLines = [
+    settings.shopTimings ? `Shop Hours: ${settings.shopTimings}` : "",
+    settings.address ? `Location: ${settings.address}` : "",
+    settings.phone ? `Phone / WhatsApp: ${settings.phone}` : "",
+  ].filter(Boolean);
+
+  const footerLines = [
+    settings.emailSignature || shop,
+    settings.phone ? `Phone: ${settings.phone}` : "",
+  ].filter(Boolean);
+
+  const body = [
+    `Dear ${cust?.name || "Valued Customer"},`,
+    "",
+    `Your tailoring Order #${order.orderNo} is now complete and ready for pickup at ${shop}.`,
+    "",
+    "Order Summary:",
+    ...itemLines,
+    "",
+    `Total Amount: ${money(order.total, settings.currency)}`,
+    `Amount Paid: ${money(paidAmount, settings.currency)}`,
+    `Balance Due: ${money(balanceDue, settings.currency)}`,
+    "",
+    ...infoLines,
+    "",
+    "If you are visiting from outside the compound, please reply with your full name and expected arrival time so we can submit a gate entry approval request for you.",
+    "",
+    "Thank you for choosing us!",
+    "Best regards,",
+    ...footerLines,
+  ].join("\n");
+
+  return { subject, body };
+}
+
 function makeBlankGarmentCard(garmentId = GARMENTS[0].id) {
   const g = GARMENTS.find((x) => x.id === garmentId) || GARMENTS[0];
   return {
@@ -105,6 +229,7 @@ const normalizeSnapshot = (p) => ({
   payments: Array.isArray(p?.payments) ? p.payments : [],
   catalog: Array.isArray(p?.catalog) ? p.catalog : [],
   inventory: Array.isArray(p?.inventory) ? p.inventory : DEFAULT_INVENTORY,
+  visitorRequests: Array.isArray(p?.visitorRequests) ? p.visitorRequests : [],
   nextOrderNo: Number(p?.nextOrderNo) || 1001,
 });
 
@@ -112,8 +237,17 @@ function readLocalSnapshot() {
   try { const raw = localStorage.getItem(STORAGE_KEY); return raw ? normalizeSnapshot(JSON.parse(raw)) : null; } catch { return null; }
 }
 
-const hasRecords = (s) => Boolean(s && (s.customers.length || s.orders.length || s.payments.length || s.catalog.length));
-const serializeShopData = (s) => JSON.stringify({ settings: s.settings, customers: s.customers, orders: s.orders, payments: s.payments, catalog: s.catalog, inventory: s.inventory, nextOrderNo: s.nextOrderNo });
+const hasRecords = (s) => Boolean(s && (s.customers.length || s.orders.length || s.payments.length || s.catalog.length || s.visitorRequests.length));
+const serializeShopData = (s) => JSON.stringify({
+  settings: s.settings,
+  customers: s.customers,
+  orders: s.orders,
+  payments: s.payments,
+  catalog: s.catalog,
+  inventory: s.inventory,
+  visitorRequests: s.visitorRequests,
+  nextOrderNo: s.nextOrderNo,
+});
 const emptyShopState = () => normalizeSnapshot({});
 
 function App() {
@@ -147,6 +281,7 @@ function App() {
   const [payments, setPayments] = useState([]);
   const [catalog, setCatalog] = useState([]);
   const [inventory, setInventory] = useState(DEFAULT_INVENTORY);
+  const [visitorRequests, setVisitorRequests] = useState([]);
   const [nextOrderNo, setNextOrderNo] = useState(1001);
 
   const [tab, setTab] = useState("dashboard");
@@ -169,9 +304,26 @@ function App() {
   const [editingCustomerId, setEditingCustomerId] = useState(null);
   const [cName, setCName] = useState("");
   const [cPhone, setCPhone] = useState("");
+  const [cEmail, setCEmail] = useState("");
   const [cAddress, setCAddress] = useState("");
   const [cNotes, setCNotes] = useState("");
   const [cSearch, setCSearch] = useState("");
+
+  // Gate Entry / Visitor Mail Form
+  const [editingVisitorId, setEditingVisitorId] = useState(null);
+  const [vCustomerId, setVCustomerId] = useState("");
+  const [vName, setVName] = useState("");
+  const [vPhone, setVPhone] = useState("");
+  const [vDate, setVDate] = useState(todayISO());
+  const [vTime, setVTime] = useState("16:00");
+  const [vCount, setVCount] = useState("1");
+  const [vPurpose, setVPurpose] = useState(VISITOR_PURPOSES[0]);
+  const [vIdRef, setVIdRef] = useState("");
+  const [vVehicle, setVVehicle] = useState("");
+  const [vOrderNo, setVOrderNo] = useState("");
+  const [vNote, setVNote] = useState("");
+  const [vToEmail, setVToEmail] = useState("");
+  const [vSearch, setVSearch] = useState("");
 
   // Catalog Form
   const [showCatForm, setShowCatForm] = useState(false);
@@ -222,8 +374,10 @@ function App() {
 
   useEffect(() => { cloudReadyRef.current = cloudReady; }, [cloudReady]);
   useEffect(() => { devicesRef.current = devices; }, [devices]);
-  useEffect(() => { latestShopRef.current = { settings, customers, orders, payments, catalog, inventory, nextOrderNo }; }, [settings, customers, orders, payments, catalog, inventory, nextOrderNo]);
-  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(""), 3000); return () => clearTimeout(t); }, [toast]);
+  useEffect(() => {
+    latestShopRef.current = { settings, customers, orders, payments, catalog, inventory, visitorRequests, nextOrderNo };
+  }, [settings, customers, orders, payments, catalog, inventory, visitorRequests, nextOrderNo]);
+  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(""), 3200); return () => clearTimeout(t); }, [toast]);
   useEffect(() => {
     const onKeyDown = (e) => { if (e.key === "Escape") { setReceiptOrderId(null); setPreviewDesign(null); setPhotoPreview(null); setMobileNavOpen(false); } };
     window.addEventListener("keydown", onKeyDown);
@@ -240,10 +394,49 @@ function App() {
     setMobileNavOpen(false);
   };
 
+  // Mail Launch Helpers
+  const openMailto = (to, subject, body, cc = "") => {
+    const href = buildMailtoHref(to, subject, body, cc);
+    const a = document.createElement("a");
+    a.href = href;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  };
+
+  const openGmailWeb = (to, subject, body, cc = "") => {
+    const href = buildGmailWebHref(to, subject, body, cc);
+    window.open(href, "_blank", "noopener,noreferrer");
+  };
+
+  const copyTextToClipboard = async (text, msg = "Mail text copied!") => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        showToast(msg);
+        return;
+      }
+    } catch {}
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+      showToast(msg);
+    } catch {
+      showToast("Copy fail hua — text manually select karke copy karein");
+    }
+  };
+
   const resetInMemoryShop = useCallback(() => {
     const empty = emptyShopState();
     lastSavedJsonRef.current = serializeShopData(empty);
-    setSettings(empty.settings); setCustomers(empty.customers); setOrders(empty.orders); setPayments(empty.payments); setCatalog(empty.catalog); setInventory(empty.inventory); setNextOrderNo(empty.nextOrderNo);
+    setSettings(empty.settings); setCustomers(empty.customers); setOrders(empty.orders); setPayments(empty.payments);
+    setCatalog(empty.catalog); setInventory(empty.inventory); setVisitorRequests(empty.visitorRequests); setNextOrderNo(empty.nextOrderNo);
     setDevices([]); setDeviceBlocked(null); setLocalCandidate(null); setCloudReady(false); cloudReadyRef.current = false;
     setSyncState("idle"); setSelectedCustomerId(null); setReceiptOrderId(null); setPreviewDesign(null); setPhotoPreview(null);
     setTab("dashboard"); setMobileNavOpen(false); setOrderCards([makeBlankGarmentCard(GARMENTS[0].id)]); setBrokenImgIds({});
@@ -252,7 +445,8 @@ function App() {
   const applyShopSnapshot = useCallback((snap) => {
     const clean = normalizeSnapshot(snap);
     lastSavedJsonRef.current = serializeShopData(clean);
-    setSettings(clean.settings); setCustomers(clean.customers); setOrders(clean.orders); setPayments(clean.payments); setCatalog(clean.catalog); setInventory(clean.inventory); setNextOrderNo(clean.nextOrderNo); setBrokenImgIds({});
+    setSettings(clean.settings); setCustomers(clean.customers); setOrders(clean.orders); setPayments(clean.payments);
+    setCatalog(clean.catalog); setInventory(clean.inventory); setVisitorRequests(clean.visitorRequests); setNextOrderNo(clean.nextOrderNo); setBrokenImgIds({});
   }, []);
 
   const upsertCloudRow = useCallback(async (uid, snap, deviceList) => {
@@ -331,7 +525,7 @@ function App() {
 
   useEffect(() => {
     if (!supabase || !session?.user || !cloudReady || deviceBlocked) return;
-    const snap = { settings, customers, orders, payments, catalog, inventory, nextOrderNo };
+    const snap = { settings, customers, orders, payments, catalog, inventory, visitorRequests, nextOrderNo };
     if (serializeShopData(snap) === lastSavedJsonRef.current) return;
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     setSyncState("saving");
@@ -340,7 +534,7 @@ function App() {
       catch (err) { setSyncState("error"); showToast(err?.message || "Save sync failed — internet check karein."); }
     }, 650);
     return () => { if (saveTimerRef.current) clearTimeout(saveTimerRef.current); };
-  }, [settings, customers, orders, payments, catalog, inventory, nextOrderNo, session, cloudReady, deviceBlocked, upsertCloudRow]);
+  }, [settings, customers, orders, payments, catalog, inventory, visitorRequests, nextOrderNo, session, cloudReady, deviceBlocked, upsertCloudRow]);
 
   useEffect(() => {
     if (!supabase || !session?.user || !cloudReady || deviceBlocked) return;
@@ -450,6 +644,7 @@ function App() {
   const totalCollected = useMemo(() => round2(payments.reduce((s, p) => s + Number(p.amount || 0), 0)), [payments]);
   const totalDue = useMemo(() => round2(orders.reduce((s, o) => s + getOrderBalance(o), 0)), [orders, paidByOrder]);
   const activeOrders = useMemo(() => [...orders].filter((o) => o.status !== "Delivered").sort((a, b) => (b.orderNo || 0) - (a.orderNo || 0)), [orders]);
+  const activeVisitorsCount = useMemo(() => visitorRequests.filter((v) => v.status === "Pending" || v.status === "Mail Sent").length, [visitorRequests]);
 
   const statusCounts = useMemo(() => {
     const c = { All: orders.length, Pending: 0, "In Progress": 0, Ready: 0, Delivered: 0 };
@@ -459,7 +654,7 @@ function App() {
 
   const filteredCustomers = useMemo(() => {
     const q = cSearch.trim().toLowerCase();
-    return q ? customers.filter((c) => c.name.toLowerCase().includes(q) || (c.phone || "").toLowerCase().includes(q) || (c.address || "").toLowerCase().includes(q)) : customers;
+    return q ? customers.filter((c) => c.name.toLowerCase().includes(q) || (c.phone || "").toLowerCase().includes(q) || (c.email || "").toLowerCase().includes(q) || (c.address || "").toLowerCase().includes(q)) : customers;
   }, [customers, cSearch]);
 
   const filteredCatalog = useMemo(() => {
@@ -485,16 +680,21 @@ function App() {
     return sorted.filter((o) => (dateFilterType === "received" ? o.dateReceived : o.dateCollected) === dateFilterValue);
   }, [orders, dateFilterType, dateFilterValue]);
 
+  const filteredVisitors = useMemo(() => {
+    const q = vSearch.trim().toLowerCase();
+    return visitorRequests.filter((v) => !q || (v.name || "").toLowerCase().includes(q) || (v.phone || "").toLowerCase().includes(q) || (v.purpose || "").toLowerCase().includes(q) || (v.vehicle || "").toLowerCase().includes(q) || (v.visitDate || "").includes(q));
+  }, [visitorRequests, vSearch]);
+
   // Customer CRUD
-  const resetCustomerForm = () => { setEditingCustomerId(null); setCName(""); setCPhone(""); setCAddress(""); setCNotes(""); };
+  const resetCustomerForm = () => { setEditingCustomerId(null); setCName(""); setCPhone(""); setCEmail(""); setCAddress(""); setCNotes(""); };
   const handleSaveCustomer = (e) => {
     e.preventDefault();
     if (!cName.trim()) return;
     if (editingCustomerId) {
-      setCustomers((prev) => prev.map((c) => (c.id === editingCustomerId ? { ...c, name: cName.trim(), phone: cPhone.trim(), address: cAddress.trim(), notes: cNotes.trim() } : c)));
+      setCustomers((prev) => prev.map((c) => (c.id === editingCustomerId ? { ...c, name: cName.trim(), phone: cPhone.trim(), email: cEmail.trim(), address: cAddress.trim(), notes: cNotes.trim() } : c)));
       showToast("Customer updated");
     } else {
-      const newCustomer = { id: makeId("cust"), name: cName.trim(), phone: cPhone.trim(), address: cAddress.trim(), notes: cNotes.trim(), createdAt: todayISO() };
+      const newCustomer = { id: makeId("cust"), name: cName.trim(), phone: cPhone.trim(), email: cEmail.trim(), address: cAddress.trim(), notes: cNotes.trim(), createdAt: todayISO() };
       setCustomers((prev) => [newCustomer, ...prev]);
       setObCustomerId(newCustomer.id);
       showToast("Customer added");
@@ -502,7 +702,10 @@ function App() {
     setCSearch("");
     resetCustomerForm();
   };
-  const handleEditCustomer = (cust) => { setEditingCustomerId(cust.id); setCName(cust.name || ""); setCPhone(cust.phone || ""); setCAddress(cust.address || ""); setCNotes(cust.notes || ""); navigateTo("customers"); };
+  const handleEditCustomer = (cust) => {
+    setEditingCustomerId(cust.id); setCName(cust.name || ""); setCPhone(cust.phone || ""); setCEmail(cust.email || ""); setCAddress(cust.address || ""); setCNotes(cust.notes || "");
+    navigateTo("customers");
+  };
   const handleDeleteCustomer = (cust) => {
     if (!window.confirm(`Delete ${cust.name}? Unke saare orders aur payments bhi delete honge.`)) return;
     const orderIds = new Set(orders.filter((o) => o.customerId === cust.id).map((o) => o.id));
@@ -514,6 +717,143 @@ function App() {
   };
   const openCustomerProfile = (id) => { setSelectedCustomerId(id); setDetailTab("orders"); navigateTo("customerDetail"); };
   const openNewOrderFor = (id = "") => { setObCustomerId(id || customers[0]?.id || ""); navigateTo("newOrder"); };
+
+  // Gate Entry / Visitor Mail Handlers
+  const effectiveVisitorTo = (vToEmail.trim() || settings.managerEmail || "").trim();
+  const liveVisitorDraft = useMemo(() => composeVisitorEmail({
+    name: vName.trim() || "[Visitor Name]",
+    visitDate: vDate,
+    visitTime: vTime,
+    count: vCount,
+    purpose: vPurpose,
+    phone: vPhone.trim(),
+    idRef: vIdRef.trim(),
+    vehicle: vVehicle.trim(),
+    orderNo: vOrderNo.trim(),
+    note: vNote.trim(),
+  }, settings), [vName, vDate, vTime, vCount, vPurpose, vPhone, vIdRef, vVehicle, vOrderNo, vNote, settings]);
+
+  const resetVisitorForm = () => {
+    setEditingVisitorId(null); setVCustomerId(""); setVName(""); setVPhone(""); setVIdRef(""); setVVehicle(""); setVOrderNo(""); setVNote(""); setVCount("1"); setVToEmail("");
+  };
+
+  const handlePickVisitorCustomer = (custId) => {
+    setVCustomerId(custId);
+    const cust = customerMap[custId];
+    if (!cust) return;
+    setVName(cust.name || "");
+    setVPhone(cust.phone || "");
+    const latestOrd = orders.filter((o) => o.customerId === cust.id).sort((a, b) => (b.orderNo || 0) - (a.orderNo || 0))[0];
+    if (latestOrd) setVOrderNo(String(latestOrd.orderNo));
+  };
+
+  const openGateEntryForCustomer = (cust) => {
+    resetVisitorForm();
+    setVCustomerId(cust.id);
+    setVName(cust.name || "");
+    setVPhone(cust.phone || "");
+    const latestOrd = orders.filter((o) => o.customerId === cust.id).sort((a, b) => (b.orderNo || 0) - (a.orderNo || 0))[0];
+    if (latestOrd) {
+      setVOrderNo(String(latestOrd.orderNo));
+      setVPurpose(latestOrd.status === "Ready" ? "Order Pickup" : "Order Fitting");
+    }
+    navigateTo("visitorMail");
+  };
+
+  const handleVisitorAction = async (mode) => {
+    if (!vName.trim()) { showToast("Pehle visitor ka naam likhein"); return; }
+    const nowIso = new Date().toISOString();
+    const record = {
+      id: editingVisitorId || makeId("vis"),
+      name: vName.trim(),
+      phone: vPhone.trim(),
+      visitDate: vDate || todayISO(),
+      visitTime: vTime || "",
+      count: String(Math.max(1, Number(vCount) || 1)),
+      purpose: vPurpose,
+      idRef: vIdRef.trim(),
+      vehicle: vVehicle.trim(),
+      orderNo: vOrderNo.trim(),
+      note: vNote.trim(),
+      toEmail: effectiveVisitorTo,
+      status: mode === "save" ? "Pending" : "Mail Sent",
+      mailSentAt: mode === "save" ? "" : nowIso,
+      createdAt: todayISO(),
+    };
+
+    if (editingVisitorId) {
+      setVisitorRequests((prev) => prev.map((it) => (it.id === editingVisitorId ? record : it)));
+    } else {
+      setVisitorRequests((prev) => [record, ...prev]);
+    }
+
+    const { subject, body } = composeVisitorEmail(record, settings);
+    if (mode === "mailto") {
+      openMailto(effectiveVisitorTo, subject, body, settings.securityEmail);
+      showToast(effectiveVisitorTo ? "Approval mail draft open ho gaya!" : "Request saved! Settings mein Manager Email save karein.");
+    } else if (mode === "gmail") {
+      openGmailWeb(effectiveVisitorTo, subject, body, settings.securityEmail);
+      showToast("Gmail compose open ho gaya!");
+    } else if (mode === "copy") {
+      await copyTextToClipboard(`To: ${effectiveVisitorTo || "-"}\nSubject: ${subject}\n\n${body}`, "Approval mail copy ho gaya!");
+    } else {
+      showToast("Gate entry request save ho gayi");
+    }
+    resetVisitorForm();
+  };
+
+  const handleResendVisitorMail = async (v, mode) => {
+    const to = (v.toEmail || settings.managerEmail || "").trim();
+    const { subject, body } = composeVisitorEmail(v, settings);
+    if (mode === "mailto") {
+      openMailto(to, subject, body, settings.securityEmail);
+      setVisitorRequests((prev) => prev.map((it) => (it.id === v.id ? { ...it, status: it.status === "Pending" ? "Mail Sent" : it.status, mailSentAt: new Date().toISOString() } : it)));
+      showToast(to ? "Mail app open ho gaya" : "Manager email khaali hai — Mail app mein To daalein");
+    } else if (mode === "gmail") {
+      openGmailWeb(to, subject, body, settings.securityEmail);
+      setVisitorRequests((prev) => prev.map((it) => (it.id === v.id ? { ...it, status: it.status === "Pending" ? "Mail Sent" : it.status, mailSentAt: new Date().toISOString() } : it)));
+    } else {
+      await copyTextToClipboard(`To: ${to || "-"}\nSubject: ${subject}\n\n${body}`, "Mail text copied!");
+    }
+  };
+
+  const handleEditVisitor = (v) => {
+    setEditingVisitorId(v.id); setVCustomerId(""); setVName(v.name || ""); setVPhone(v.phone || "");
+    setVDate(v.visitDate || todayISO()); setVTime(v.visitTime || "16:00"); setVCount(v.count || "1");
+    setVPurpose(v.purpose || VISITOR_PURPOSES[0]); setVIdRef(v.idRef || ""); setVVehicle(v.vehicle || "");
+    setVOrderNo(v.orderNo || ""); setVNote(v.note || ""); setVToEmail(v.toEmail || "");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const handleVisitorStatusChange = (id, status) => {
+    setVisitorRequests((prev) => prev.map((v) => (v.id === id ? { ...v, status } : v)));
+    showToast("Visitor status updated");
+  };
+
+  const handleDeleteVisitor = (v) => {
+    if (!window.confirm(`Delete gate entry request for "${v.name}"?`)) return;
+    setVisitorRequests((prev) => prev.filter((it) => it.id !== v.id));
+    if (editingVisitorId === v.id) resetVisitorForm();
+    showToast("Visitor request deleted");
+  };
+
+  // Order Ready / Bill Mail Helper
+  const handleSendOrderReadyMail = async (order, mode = "mailto") => {
+    const cust = customerMap[order.customerId];
+    const to = (cust?.email || "").trim();
+    const { subject, body } = composeOrderReadyEmail(order, cust, paidByOrder[order.id] || 0, getOrderBalance(order), settings);
+    if (mode === "copy") {
+      await copyTextToClipboard(`To: ${to || "-"}\nSubject: ${subject}\n\n${body}`, "Order Ready mail copied!");
+      return;
+    }
+    if (mode === "gmail") {
+      openGmailWeb(to, subject, body);
+    } else {
+      openMailto(to, subject, body);
+    }
+    setOrders((prev) => prev.map((o) => (o.id === order.id ? { ...o, lastReadyMailAt: new Date().toISOString() } : o)));
+    showToast(to ? `Ready mail open ho gaya (${to})` : "Customer ka email saved nahi hai — To address khud daalein");
+  };
 
   // Catalog CRUD
   const resetCatalogForm = () => { setEditingCatalogId(null); setCatTitle(""); setCatCategory(CATALOG_CATEGORIES[0]); setCatGender("Gents"); setCatPrice(""); setCatImage(""); setCatNote(""); setShowCatForm(false); };
@@ -699,8 +1039,7 @@ function App() {
         const ctx = canvas.getContext("2d");
         if (!ctx) { showToast("Photo process nahi hui, dobara try karein"); return; }
         ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, width, height); ctx.drawImage(img, 0, 0, width, height);
-        const compressed = canvas.toDataURL("image/jpeg", 0.62);
-        updateCard(targetCardId, { photo: compressed });
+        updateCard(targetCardId, { photo: canvas.toDataURL("image/jpeg", 0.62) });
         showToast("Kapde ka photo attach ho gaya");
       };
       img.onerror = () => showToast("Photo load error");
@@ -771,7 +1110,10 @@ function App() {
   };
 
   // Orders, Payments, WhatsApp, Backup
-  const handleOrderStatusChange = (id, status) => { setOrders((prev) => prev.map((o) => (o.id === id ? { ...o, status } : o))); showToast("Order status updated"); };
+  const handleOrderStatusChange = (id, status) => {
+    setOrders((prev) => prev.map((o) => (o.id === id ? { ...o, status } : o)));
+    showToast(status === "Ready" ? "Order Ready! Customer ko batane ke liye 'Mail' button dabayein." : "Order status updated");
+  };
   const handleDeliverOrder = (o) => {
     const bal = getOrderBalance(o);
     if (bal > 0 && !window.confirm(`Order #${o.orderNo} par abhi ${money(bal, settings.currency)} balance due hai. Phir bhi Delivered mark karein?`)) return;
@@ -815,7 +1157,7 @@ function App() {
   };
 
   const handleExportBackup = () => {
-    const blob = new Blob([JSON.stringify({ settings, customers, orders, payments, catalog, inventory, nextOrderNo }, null, 2)], { type: "application/json" });
+    const blob = new Blob([JSON.stringify({ settings, customers, orders, payments, catalog, inventory, visitorRequests, nextOrderNo }, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a"); a.href = url; a.download = `tailor-backup-${todayISO()}.json`; a.click(); URL.revokeObjectURL(url);
     showToast("Backup JSON downloaded");
@@ -839,6 +1181,7 @@ function App() {
   const renderOrderNoCell = (o) => (
     <td>
       <strong>#{o.orderNo}</strong>
+      {o.lastReadyMailAt && <div><span className="mail-sent-tag">Mailed</span></div>}
       {getOrderPhotos(o).length > 0 && (
         <div className="order-thumb-row">
           {getOrderPhotos(o).map((it) => (
@@ -962,6 +1305,7 @@ function App() {
       title: "Core Operations",
       items: [
         { id: "newOrder", icon: "✂️", label: "Place an Order" },
+        { id: "visitorMail", icon: "✉️", label: "Gate Entry Mail", count: activeVisitorsCount || null },
         { id: "deliverOrders", icon: "📦", label: "Close / Deliver Order", count: activeOrders.length || null },
         { id: "orders", icon: "🔎", label: "Search Orders", count: orders.length || null },
         { id: "ordersByStatus", icon: "📌", label: "Orders by Status" },
@@ -1049,6 +1393,7 @@ function App() {
                 <div className="page-header">
                   <div><h2 className="page-title">Dashboard</h2><p className="page-sub">Shop overview · {devices.length}/{MAX_DEVICES} connected devices</p></div>
                   <div className="btn-group">
+                    <button type="button" className="btn btn-mail" onClick={() => navigateTo("visitorMail")}>✉️ Gate Entry Mail</button>
                     <button type="button" className="btn btn-ghost" onClick={handleExportBackup}>Backup JSON</button>
                     <button type="button" className="btn btn-primary" onClick={() => openNewOrderFor("")}>+ Place an Order</button>
                   </div>
@@ -1061,9 +1406,9 @@ function App() {
                 </div>
                 <div className="tile-grid">
                   <button type="button" className="tile-btn tile-blue" onClick={() => openNewOrderFor("")}><div><h3>Place an Order</h3><p>Multi-garment cards + photo</p></div><span className="tile-icon">✂️</span></button>
+                  <button type="button" className="tile-btn tile-purple" onClick={() => navigateTo("visitorMail")}><div><h3>Gate Entry Mail</h3><p>{activeVisitorsCount} pending approvals</p></div><span className="tile-icon">✉️</span></button>
                   <button type="button" className="tile-btn tile-teal" onClick={() => navigateTo("deliverOrders")}><div><h3>Close / Deliver</h3><p>{activeOrders.length} active orders</p></div><span className="tile-icon">📦</span></button>
                   <button type="button" className="tile-btn tile-green" onClick={() => navigateTo("customers")}><div><h3>Customer Directory</h3><p>{customers.length} customers saved</p></div><span className="tile-icon">👥</span></button>
-                  <button type="button" className="tile-btn tile-purple" onClick={() => navigateTo("inventory")}><div><h3>Fabric &amp; Inventory</h3><p>{inventory.length} materials tracked</p></div><span className="tile-icon">🧵</span></button>
                   <button type="button" className="tile-btn tile-rose" onClick={() => navigateTo("catalog")}><div><h3>Design Catalog</h3><p>{catalog.length} showcase designs</p></div><span className="tile-icon">📘</span></button>
                   <button type="button" className="tile-btn tile-orange" onClick={() => navigateTo("payments")}><div><h3>Payments</h3><p>Billed: {money(totalRevenue, settings.currency)}</p></div><span className="tile-icon">💳</span></button>
                 </div>
@@ -1083,7 +1428,155 @@ function App() {
                               <td><span className={statusBadgeClass(o.status)}>{o.status}</span></td>
                               <td className="text-right">{money(o.total, settings.currency)}</td>
                               <td className="text-right"><strong>{money(getOrderBalance(o), settings.currency)}</strong></td>
-                              <td><button type="button" className="btn btn-ghost btn-sm" onClick={() => setReceiptOrderId(o.id)}>Bill</button></td>
+                              <td>
+                                <div className="btn-group">
+                                  <button type="button" className="btn btn-mail btn-sm" onClick={() => handleSendOrderReadyMail(o, "mailto")}>Mail</button>
+                                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setReceiptOrderId(o.id)}>Bill</button>
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+
+            {tab === "visitorMail" && (
+              <>
+                <div className="page-header">
+                  <div>
+                    <h2 className="page-title">Gate Entry Approval Mail</h2>
+                    <p className="page-sub">Bahar se aane wale visitor ka naam aur time likhkar 1 click mein compound manager ko mail bhejein</p>
+                  </div>
+                  <button type="button" className="btn btn-ghost" onClick={() => navigateTo("settings")}>Mail Settings</button>
+                </div>
+
+                {!settings.managerEmail && (
+                  <div className="mail-alert-bar">
+                    <span><strong>Compound Manager Email set nahi hai.</strong> Ek baar Settings mein Manager / Gate email save kar dein taaki har mail mein automatic aa jaye.</span>
+                    <button type="button" className="btn btn-primary btn-sm" onClick={() => navigateTo("settings")}>Set Manager Email</button>
+                  </div>
+                )}
+
+                <div className="mail-grid" style={{ marginBottom: "1rem" }}>
+                  <div className="card">
+                    <h3 className="card-title">
+                      <span>{editingVisitorId ? "Edit Gate Entry Request" : "New Gate Entry Request"}</span>
+                      {editingVisitorId && <button type="button" className="btn btn-ghost btn-sm" onClick={resetVisitorForm}>Cancel Edit</button>}
+                    </h3>
+
+                    <div className="field">
+                      <label>Saved Customer (Optional — auto-fill ke liye)</label>
+                      <select value={vCustomerId} onChange={(e) => handlePickVisitorCustomer(e.target.value)}>
+                        <option value="">-- Bahar ka naya visitor / customer --</option>
+                        {customers.map((c) => <option key={c.id} value={c.id}>{c.name} {c.phone ? `(${c.phone})` : ""}</option>)}
+                      </select>
+                    </div>
+
+                    <div className="form-row">
+                      <div className="field"><label>Visitor Full Name *</label><input autoComplete="off" value={vName} onChange={(e) => setVName(e.target.value)} placeholder="e.g. Rahul Sharma" required /></div>
+                      <div className="field"><label>Visitor Phone</label><input autoComplete="off" value={vPhone} onChange={(e) => setVPhone(e.target.value)} placeholder="e.g. 05xxxxxxxx" /></div>
+                    </div>
+
+                    <div className="form-row">
+                      <div className="field"><label>Arrival Date *</label><input type="date" value={vDate} onChange={(e) => setVDate(e.target.value)} /></div>
+                      <div className="field"><label>Expected Time</label><input type="time" value={vTime} onChange={(e) => setVTime(e.target.value)} /></div>
+                    </div>
+
+                    <div className="form-row">
+                      <div className="field">
+                        <label>Purpose of Visit</label>
+                        <select value={vPurpose} onChange={(e) => setVPurpose(e.target.value)}>
+                          {VISITOR_PURPOSES.map((p) => <option key={p} value={p}>{p}</option>)}
+                        </select>
+                      </div>
+                      <div className="field"><label>No. of Visitors</label><input type="number" min="1" value={vCount} onChange={(e) => setVCount(e.target.value)} /></div>
+                    </div>
+
+                    <div className="form-row">
+                      <div className="field"><label>ID / Iqama Ref (Optional)</label><input autoComplete="off" value={vIdRef} onChange={(e) => setVIdRef(e.target.value)} placeholder="Last 4 digits ya ID no." /></div>
+                      <div className="field"><label>Vehicle / Plate No. (Optional)</label><input autoComplete="off" value={vVehicle} onChange={(e) => setVVehicle(e.target.value)} placeholder="e.g. ABC 1234" /></div>
+                    </div>
+
+                    <div className="form-row">
+                      <div className="field"><label>Order # (Optional)</label><input autoComplete="off" value={vOrderNo} onChange={(e) => setVOrderNo(e.target.value)} placeholder="e.g. 1005" /></div>
+                      <div className="field">
+                        <label>Send To Email (Manager / Gate)</label>
+                        <input type="email" autoComplete="off" value={vToEmail} onChange={(e) => setVToEmail(e.target.value)} placeholder={settings.managerEmail || "manager@compound.com"} />
+                      </div>
+                    </div>
+
+                    <div className="field"><label>Extra Note (Optional)</label><input value={vNote} onChange={(e) => setVNote(e.target.value)} placeholder="e.g. Will stay ~30 mins for suit fitting" /></div>
+
+                    <div className="btn-group">
+                      <button type="button" className="btn btn-mail" onClick={() => handleVisitorAction("mailto")}>✉️ Save &amp; Send Mail</button>
+                      <button type="button" className="btn btn-primary" onClick={() => handleVisitorAction("gmail")}>Open in Gmail</button>
+                      <button type="button" className="btn btn-ghost" onClick={() => handleVisitorAction("copy")}>Copy Mail</button>
+                      <button type="button" className="btn btn-success" onClick={() => handleVisitorAction("save")}>Save Only</button>
+                    </div>
+                  </div>
+
+                  <div className="card">
+                    <h3 className="card-title">Live English Mail Preview</h3>
+                    <div className="mail-preview-box">
+                      <div className="mail-preview-meta">
+                        <div><strong>To:</strong> {effectiveVisitorTo || <span className="text-danger">Not set (add in Settings or form)</span>}</div>
+                        {settings.securityEmail && <div><strong>CC:</strong> {settings.securityEmail}</div>}
+                        <div><strong>Subject:</strong> {liveVisitorDraft.subject}</div>
+                      </div>
+                      <div className="mail-preview-body">{liveVisitorDraft.body}</div>
+                    </div>
+                    <p className="field-hint" style={{ marginTop: "0.65rem" }}>
+                      <strong>Save &amp; Send Mail</strong> aapke phone/PC ka Mail app pre-filled kholega — wahan bas 1 tap Send dabana hai. Laptop Chrome mein Gmail use karte hain to <strong>Open in Gmail</strong> click karein.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="card">
+                  <div className="card-title">
+                    <span>Gate Entry Request Log ({filteredVisitors.length})</span>
+                  </div>
+                  <div className="field">
+                    <input type="search" autoComplete="off" value={vSearch} onChange={(e) => setVSearch(e.target.value)} placeholder="Search visitor name, phone, vehicle, purpose, or date..." />
+                  </div>
+                  {filteredVisitors.length === 0 ? (
+                    <div className="empty-box">Abhi koi gate entry request save nahi hai.</div>
+                  ) : (
+                    <div className="table-wrap">
+                      <table>
+                        <thead><tr><th>Visitor</th><th>Date &amp; Time</th><th>Purpose</th><th>Status</th><th>Actions</th></tr></thead>
+                        <tbody>
+                          {filteredVisitors.map((v) => (
+                            <tr key={v.id}>
+                              <td style={{ whiteSpace: "normal", minWidth: "170px" }}>
+                                <strong>{v.name}</strong>{Number(v.count) > 1 ? ` (${v.count})` : ""}
+                                <div className="visitor-sub">
+                                  {[v.phone, v.vehicle ? `Car: ${v.vehicle}` : "", v.idRef ? `ID: ${v.idRef}` : "", v.orderNo ? `#${v.orderNo}` : ""].filter(Boolean).join(" · ") || "-"}
+                                </div>
+                              </td>
+                              <td>
+                                <strong>{v.visitDate}</strong>
+                                <div className="visitor-sub">{formatTime12(v.visitTime) || "-"}</div>
+                              </td>
+                              <td>{v.purpose}</td>
+                              <td>
+                                <select className="inline-input" style={{ width: "auto", padding: "0.28rem 0.45rem" }} value={v.status} onChange={(e) => handleVisitorStatusChange(v.id, e.target.value)}>
+                                  {VISITOR_STATUS_OPTIONS.map((st) => <option key={st} value={st}>{st}</option>)}
+                                </select>
+                                <div style={{ marginTop: "0.22rem" }}><span className={visitorBadgeClass(v.status)}>{v.status}</span></div>
+                              </td>
+                              <td>
+                                <div className="btn-group">
+                                  <button type="button" className="btn btn-mail btn-sm" onClick={() => handleResendVisitorMail(v, "mailto")}>Mail</button>
+                                  <button type="button" className="btn btn-primary btn-sm" onClick={() => handleResendVisitorMail(v, "gmail")}>Gmail</button>
+                                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => handleResendVisitorMail(v, "copy")}>Copy</button>
+                                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => handleEditVisitor(v)}>Edit</button>
+                                  <button type="button" className="btn btn-danger btn-sm" onClick={() => handleDeleteVisitor(v)}>Del</button>
+                                </div>
+                              </td>
                             </tr>
                           ))}
                         </tbody>
@@ -1163,7 +1656,7 @@ function App() {
                             {g.parts.map((part) => (
                               <div key={`${card.id}-${part}`} className="measure-field">
                                 <label>{part}</label>
-                                <input value={card.parts?.[part] || ""} onChange={(e) => updateCardPart(card.id, part, e.target.value)} placeholder="" />
+                                <input value={card.parts?.[part] || ""} onChange={(e) => updateCardPart(card.id, part, e.target.value)} />
                               </div>
                             ))}
                           </div>
@@ -1252,7 +1745,7 @@ function App() {
             {tab === "deliverOrders" && (
               <>
                 <div className="page-header">
-                  <div><h2 className="page-title">Close / Deliver Order ({activeOrders.length})</h2><p className="page-sub">Active orders ready mark karein, payment lein ya Delivered close karein</p></div>
+                  <div><h2 className="page-title">Close / Deliver Order ({activeOrders.length})</h2><p className="page-sub">Ready mark karein, customer ko 1-click Ready Mail bhejein, payment lein ya Delivered close karein</p></div>
                   <button type="button" className="btn btn-primary" onClick={() => openNewOrderFor("")}>+ Place an Order</button>
                 </div>
                 <div className="card">
@@ -1265,10 +1758,14 @@ function App() {
                         <tbody>
                           {activeOrders.map((o) => {
                             const bal = getOrderBalance(o);
+                            const cust = customerMap[o.customerId];
                             return (
                               <tr key={o.id}>
                                 {renderOrderNoCell(o)}
-                                <td>{customerMap[o.customerId]?.name || "Unknown"}</td>
+                                <td>
+                                  <strong>{cust?.name || "Unknown"}</strong>
+                                  {cust?.email && <div className="visitor-sub">{cust.email}</div>}
+                                </td>
                                 <td>{o.dateCollected}</td>
                                 <td><span className={statusBadgeClass(o.status)}>{o.status}</span></td>
                                 <td className="text-right">{money(o.total, settings.currency)}</td>
@@ -1276,6 +1773,7 @@ function App() {
                                 <td>
                                   <div className="btn-group">
                                     {o.status !== "Ready" && <button type="button" className="btn btn-ghost btn-sm" onClick={() => handleOrderStatusChange(o.id, "Ready")}>Mark Ready</button>}
+                                    <button type="button" className="btn btn-mail btn-sm" onClick={() => handleSendOrderReadyMail(o, "mailto")}>Ready Mail</button>
                                     {bal > 0 && <button type="button" className="btn btn-warning btn-sm" onClick={() => openPaymentForOrder(o)}>Collect</button>}
                                     <button type="button" className="btn btn-success btn-sm" onClick={() => handleDeliverOrder(o)}>Deliver</button>
                                     <button type="button" className="btn btn-ghost btn-sm" onClick={() => setReceiptOrderId(o.id)}>Bill</button>
@@ -1297,7 +1795,7 @@ function App() {
                 <div className="page-header">
                   <div>
                     <h2 className="page-title">{tab === "ordersByStatus" ? "Orders by Status" : "Search Orders"}</h2>
-                    <p className="page-sub">Order status update karein, kapda photo dekhein, bill print ya WhatsApp bhejein</p>
+                    <p className="page-sub">Status update karein, kapda photo dekhein, 1-click Ready Mail ya bill bhejein</p>
                   </div>
                   <button type="button" className="btn btn-primary" onClick={() => openNewOrderFor("")}>+ Place an Order</button>
                 </div>
@@ -1328,7 +1826,14 @@ function App() {
                                 <td className="text-right">{money(o.total, settings.currency)}</td>
                                 <td className="text-right">{money(paidByOrder[o.id] || 0, settings.currency)}</td>
                                 <td className="text-right"><span className={bal > 0 ? "badge badge-due" : "muted"}>{money(bal, settings.currency)}</span></td>
-                                <td><div className="btn-group"><button type="button" className="btn btn-ghost btn-sm" onClick={() => setReceiptOrderId(o.id)}>Bill</button>{bal > 0 && <button type="button" className="btn btn-success btn-sm" onClick={() => openPaymentForOrder(o)}>Pay</button>}<button type="button" className="btn btn-danger btn-sm" onClick={() => handleDeleteOrder(o)}>Del</button></div></td>
+                                <td>
+                                  <div className="btn-group">
+                                    <button type="button" className="btn btn-mail btn-sm" onClick={() => handleSendOrderReadyMail(o, "mailto")}>Mail</button>
+                                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setReceiptOrderId(o.id)}>Bill</button>
+                                    {bal > 0 && <button type="button" className="btn btn-success btn-sm" onClick={() => openPaymentForOrder(o)}>Pay</button>}
+                                    <button type="button" className="btn btn-danger btn-sm" onClick={() => handleDeleteOrder(o)}>Del</button>
+                                  </div>
+                                </td>
                               </tr>
                             );
                           })}
@@ -1376,7 +1881,12 @@ function App() {
                               <td><span className={statusBadgeClass(o.status)}>{o.status}</span></td>
                               <td className="text-right">{money(o.total, settings.currency)}</td>
                               <td className="text-right"><strong>{money(getOrderBalance(o), settings.currency)}</strong></td>
-                              <td><button type="button" className="btn btn-ghost btn-sm" onClick={() => setReceiptOrderId(o.id)}>Bill</button></td>
+                              <td>
+                                <div className="btn-group">
+                                  <button type="button" className="btn btn-mail btn-sm" onClick={() => handleSendOrderReadyMail(o, "mailto")}>Mail</button>
+                                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setReceiptOrderId(o.id)}>Bill</button>
+                                </div>
+                              </td>
                             </tr>
                           ))}
                         </tbody>
@@ -1389,13 +1899,14 @@ function App() {
 
             {tab === "customers" && (
               <>
-                <div className="page-header"><div><h2 className="page-title">Customer Directory</h2><p className="page-sub">Add/Edit customer aur unke naap/orders dekhein</p></div></div>
+                <div className="page-header"><div><h2 className="page-title">Customer Directory</h2><p className="page-sub">Email add karein taaki Order Ready mail 1 click mein chala jaye</p></div></div>
                 <div className="split-grid">
                   <form className="card" onSubmit={handleSaveCustomer} autoComplete="off">
                     <h3 className="card-title">{editingCustomerId ? "Edit Customer" : "Add Customer"}</h3>
                     <div className="field"><label>Name *</label><input name="cust-name" autoComplete="off" value={cName} onChange={(e) => setCName(e.target.value)} placeholder="Customer name" required /></div>
-                    <div className="field"><label>Phone / WhatsApp</label><input name="cust-phone" autoComplete="off" value={cPhone} onChange={(e) => setCPhone(e.target.value)} placeholder="e.g. 9876543210" /></div>
-                    <div className="field"><label>Address</label><input name="cust-addr" autoComplete="off" value={cAddress} onChange={(e) => setCAddress(e.target.value)} placeholder="Area / Street / City" /></div>
+                    <div className="field"><label>Email ID (Order Ready Mail ke liye)</label><input type="email" name="cust-email" autoComplete="off" value={cEmail} onChange={(e) => setCEmail(e.target.value)} placeholder="customer@example.com" /></div>
+                    <div className="field"><label>Phone / WhatsApp</label><input name="cust-phone" autoComplete="off" value={cPhone} onChange={(e) => setCPhone(e.target.value)} placeholder="e.g. 05xxxxxxxx" /></div>
+                    <div className="field"><label>Villa / Apt / Address</label><input name="cust-addr" autoComplete="off" value={cAddress} onChange={(e) => setCAddress(e.target.value)} placeholder="Villa / Street / Outside Compound" /></div>
                     <div className="field"><label>Notes</label><textarea rows={3} value={cNotes} onChange={(e) => setCNotes(e.target.value)} placeholder="Fitting preference..." /></div>
                     <div className="btn-group">
                       <button type="submit" className="btn btn-success">{editingCustomerId ? "Update Customer" : "Save Customer"}</button>
@@ -1407,19 +1918,31 @@ function App() {
                       <span>Customer List ({filteredCustomers.length}{cSearch.trim() ? ` / ${customers.length}` : ""})</span>
                       {cSearch.trim() && <button type="button" className="btn btn-ghost btn-sm" onClick={() => setCSearch("")}>Clear Search</button>}
                     </div>
-                    <div className="field"><input type="search" name="customer-filter" autoComplete="off" value={cSearch} onChange={(e) => setCSearch(e.target.value)} placeholder="Search name, phone, or address..." /></div>
+                    <div className="field"><input type="search" name="customer-filter" autoComplete="off" value={cSearch} onChange={(e) => setCSearch(e.target.value)} placeholder="Search name, email, phone, or address..." /></div>
                     {filteredCustomers.length === 0 ? <div className="empty-box">No customers found.</div> : (
                       <div className="table-wrap">
                         <table>
-                          <thead><tr><th>Name</th><th>Phone</th><th className="text-right">Total Due</th><th>Actions</th></tr></thead>
+                          <thead><tr><th>Name &amp; Email</th><th>Phone</th><th className="text-right">Total Due</th><th>Actions</th></tr></thead>
                           <tbody>
                             {filteredCustomers.map((cust) => {
                               const due = getCustomerDue(cust.id);
                               return (
                                 <tr key={cust.id}>
-                                  <td><strong>{cust.name}</strong></td><td>{cust.phone || "-"}</td>
+                                  <td style={{ whiteSpace: "normal", minWidth: "155px" }}>
+                                    <strong>{cust.name}</strong>
+                                    {cust.email && <div className="visitor-sub">{cust.email}</div>}
+                                  </td>
+                                  <td>{cust.phone || "-"}</td>
                                   <td className="text-right"><span className={due > 0 ? "badge badge-due" : "muted"}>{money(due, settings.currency)}</span></td>
-                                  <td><div className="btn-group"><button type="button" className="btn btn-primary btn-sm" onClick={() => openCustomerProfile(cust.id)}>Details</button><button type="button" className="btn btn-success btn-sm" onClick={() => openNewOrderFor(cust.id)}>+ Order</button><button type="button" className="btn btn-ghost btn-sm" onClick={() => handleEditCustomer(cust)}>Edit</button><button type="button" className="btn btn-danger btn-sm" onClick={() => handleDeleteCustomer(cust)}>Del</button></div></td>
+                                  <td>
+                                    <div className="btn-group">
+                                      <button type="button" className="btn btn-primary btn-sm" onClick={() => openCustomerProfile(cust.id)}>Details</button>
+                                      <button type="button" className="btn btn-success btn-sm" onClick={() => openNewOrderFor(cust.id)}>+ Order</button>
+                                      <button type="button" className="btn btn-mail btn-sm" onClick={() => openGateEntryForCustomer(cust)}>Entry Mail</button>
+                                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => handleEditCustomer(cust)}>Edit</button>
+                                      <button type="button" className="btn btn-danger btn-sm" onClick={() => handleDeleteCustomer(cust)}>Del</button>
+                                    </div>
+                                  </td>
                                 </tr>
                               );
                             })}
@@ -1436,12 +1959,17 @@ function App() {
               <>
                 <div className="page-header">
                   <div><h2 className="page-title">{selectedCustomer.name}</h2><p className="page-sub">Orders, Payments &amp; Saved Measurements</p></div>
-                  <div className="btn-group"><button type="button" className="btn btn-ghost" onClick={() => navigateTo("customers")}>← Back</button><button type="button" className="btn btn-success" onClick={() => openNewOrderFor(selectedCustomer.id)}>+ Add Order</button></div>
+                  <div className="btn-group">
+                    <button type="button" className="btn btn-ghost" onClick={() => navigateTo("customers")}>← Back</button>
+                    <button type="button" className="btn btn-mail" onClick={() => openGateEntryForCustomer(selectedCustomer)}>✉️ Gate Entry Mail</button>
+                    <button type="button" className="btn btn-success" onClick={() => openNewOrderFor(selectedCustomer.id)}>+ Add Order</button>
+                  </div>
                 </div>
                 <div className="split-grid">
                   <div className="card">
                     <h3 className="card-title">Customer Profile</h3>
-                    <p><strong>Phone:</strong> {selectedCustomer.phone || "-"}</p>
+                    <p><strong>Email:</strong> {selectedCustomer.email || "-"}</p>
+                    <p style={{ marginTop: "0.35rem" }}><strong>Phone:</strong> {selectedCustomer.phone || "-"}</p>
                     <p style={{ marginTop: "0.35rem" }}><strong>Address:</strong> {selectedCustomer.address || "-"}</p>
                     <p style={{ marginTop: "0.35rem" }}><strong>Notes:</strong> {selectedCustomer.notes || "-"}</p>
                     <div className="due-highlight"><span>Total Due</span><span>{money(getCustomerDue(selectedCustomer.id), settings.currency)}</span></div>
@@ -1461,7 +1989,13 @@ function App() {
                                   {renderOrderNoCell(o)}
                                   <td>{o.dateReceived}</td><td>{o.dateCollected}</td><td><span className={statusBadgeClass(o.status)}>{o.status}</span></td>
                                   <td className="text-right">{money(o.total, settings.currency)}</td><td className="text-right">{money(paidByOrder[o.id] || 0, settings.currency)}</td><td className="text-right"><strong>{money(bal, settings.currency)}</strong></td>
-                                  <td><div className="btn-group"><button type="button" className="btn btn-ghost btn-sm" onClick={() => setReceiptOrderId(o.id)}>Bill</button>{bal > 0 && <button type="button" className="btn btn-success btn-sm" onClick={() => openPaymentForOrder(o)}>Pay</button>}</div></td>
+                                  <td>
+                                    <div className="btn-group">
+                                      <button type="button" className="btn btn-mail btn-sm" onClick={() => handleSendOrderReadyMail(o, "mailto")}>Mail</button>
+                                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => setReceiptOrderId(o.id)}>Bill</button>
+                                      {bal > 0 && <button type="button" className="btn btn-success btn-sm" onClick={() => openPaymentForOrder(o)}>Pay</button>}
+                                    </div>
+                                  </td>
                                 </tr>
                               );
                             })}
@@ -1642,20 +2176,31 @@ function App() {
 
             {tab === "settings" && (
               <>
-                <div className="page-header"><div><h2 className="page-title">Shop Settings &amp; Account</h2><p className="page-sub">Shop details, devices ({devices.length}/{MAX_DEVICES}), password aur backup</p></div></div>
+                <div className="page-header"><div><h2 className="page-title">Shop Settings &amp; Account</h2><p className="page-sub">Shop details, compound mail setup, devices ({devices.length}/{MAX_DEVICES}) aur backup</p></div></div>
                 <div className="split-grid">
                   <div className="stack-col">
                     <div className="card">
                       <h3 className="card-title">Shop Details</h3>
                       <div className="field"><label>Shop Name</label><input value={settings.shopName} onChange={(e) => setSettings((s) => ({ ...s, shopName: e.target.value }))} /></div>
-                      <div className="field"><label>Shop Phone</label><input value={settings.phone} onChange={(e) => setSettings((s) => ({ ...s, phone: e.target.value }))} placeholder="Printed on bill receipt" /></div>
-                      <div className="field"><label>Address</label><textarea rows={2} value={settings.address} onChange={(e) => setSettings((s) => ({ ...s, address: e.target.value }))} /></div>
+                      <div className="field"><label>Shop Phone</label><input value={settings.phone} onChange={(e) => setSettings((s) => ({ ...s, phone: e.target.value }))} placeholder="Printed on bill & emails" /></div>
+                      <div className="field"><label>Shop Timings</label><input value={settings.shopTimings || ""} onChange={(e) => setSettings((s) => ({ ...s, shopTimings: e.target.value }))} placeholder="e.g. 10:00 AM - 9:00 PM" /></div>
+                      <div className="field"><label>Address / Compound Building</label><textarea rows={2} value={settings.address} onChange={(e) => setSettings((s) => ({ ...s, address: e.target.value }))} placeholder="e.g. Shop #4, American Compound" /></div>
                       <div className="form-row">
-                        <div className="field"><label>Currency</label><select value={settings.currency} onChange={(e) => setSettings((s) => ({ ...s, currency: e.target.value }))}><option value="₹">₹ (INR)</option><option value="SAR">SAR</option><option value="AED">AED</option><option value="$">$ (USD)</option></select></div>
-                        <div className="field"><label>WhatsApp Country Code</label><select value={settings.countryCode} onChange={(e) => setSettings((s) => ({ ...s, countryCode: e.target.value }))}><option value="91">+91 (India)</option><option value="966">+966 (Saudi Arabia)</option><option value="971">+971 (UAE)</option><option value="1">+1 (US/Canada)</option></select></div>
+                        <div className="field"><label>Currency</label><select value={settings.currency} onChange={(e) => setSettings((s) => ({ ...s, currency: e.target.value }))}><option value="SAR">SAR</option><option value="₹">₹ (INR)</option><option value="AED">AED</option><option value="$">$ (USD)</option></select></div>
+                        <div className="field"><label>WhatsApp Country Code</label><select value={settings.countryCode} onChange={(e) => setSettings((s) => ({ ...s, countryCode: e.target.value }))}><option value="966">+966 (Saudi Arabia)</option><option value="91">+91 (India)</option><option value="971">+971 (UAE)</option><option value="1">+1 (US/Canada)</option></select></div>
                       </div>
                       <button type="button" className="btn btn-success" onClick={handleManualSync}>Save &amp; Sync Now</button>
                     </div>
+
+                    <div className="card">
+                      <h3 className="card-title">Compound &amp; Mail Settings</h3>
+                      <div className="field"><label>Compound Manager / Gate Email *</label><input type="email" value={settings.managerEmail || ""} onChange={(e) => setSettings((s) => ({ ...s, managerEmail: e.target.value }))} placeholder="manager@compound.com" /><span className="field-hint">Har Gate Entry approval mail automatically is email par jayega.</span></div>
+                      <div className="field"><label>CC / Security Desk Email (Optional)</label><input type="email" value={settings.securityEmail || ""} onChange={(e) => setSettings((s) => ({ ...s, securityEmail: e.target.value }))} placeholder="security@compound.com" /></div>
+                      <div className="field"><label>Email Greeting Name</label><input value={settings.managerName || ""} onChange={(e) => setSettings((s) => ({ ...s, managerName: e.target.value }))} placeholder="Compound Manager / Security Team" /></div>
+                      <div className="field"><label>Email Signature (Optional)</label><input value={settings.emailSignature || ""} onChange={(e) => setSettings((s) => ({ ...s, emailSignature: e.target.value }))} placeholder="e.g. Master Tailor, Building 3" /></div>
+                      <button type="button" className="btn btn-mail" onClick={handleManualSync}>Save Mail Settings</button>
+                    </div>
+
                     <form className="card" onSubmit={handleChangePasswordInSettings}>
                       <h3 className="card-title">Change Password</h3>
                       <div className="field"><label>Logged in as</label><input value={session.user.email || ""} disabled /></div>
@@ -1664,6 +2209,7 @@ function App() {
                       <button type="submit" className="btn btn-primary" disabled={pwdBusy}>{pwdBusy ? "Updating..." : "Update Password"}</button>
                     </form>
                   </div>
+
                   <div className="stack-col">
                     <div className="card">
                       <div className="card-title"><span>Connected Devices ({devices.length}/{MAX_DEVICES})</span><button type="button" className="btn btn-ghost btn-sm" onClick={handleManualSync}>Refresh</button></div>
@@ -1724,6 +2270,7 @@ function App() {
               </div>
               <div className="receipt-meta">
                 <div><strong>Customer:</strong> {customerMap[receiptOrder.customerId]?.name || "Walk-in"}</div>
+                {customerMap[receiptOrder.customerId]?.email && <div><strong>Email:</strong> {customerMap[receiptOrder.customerId].email}</div>}
                 {customerMap[receiptOrder.customerId]?.phone && <div><strong>Phone:</strong> {customerMap[receiptOrder.customerId].phone}</div>}
                 <div><strong>Received:</strong> {receiptOrder.dateReceived}</div>
                 <div><strong>Delivery:</strong> {receiptOrder.dateCollected}</div>
@@ -1767,9 +2314,12 @@ function App() {
               <div className="receipt-foot">THANK YOU</div>
             </div>
             <div className="btn-group no-print" style={{ marginTop: "0.95rem", justifyContent: "flex-end" }}>
-              <button type="button" className="btn btn-primary" onClick={() => window.print()}>Print / Save PDF</button>
-              <button type="button" className="btn btn-success" onClick={() => openWhatsAppBill(receiptOrder)}>WhatsApp Bill</button>
-              <button type="button" className="btn btn-ghost" onClick={() => setReceiptOrderId(null)}>Close</button>
+              <button type="button" className="btn btn-mail btn-sm" onClick={() => handleSendOrderReadyMail(receiptOrder, "mailto")}>✉️ Email Ready</button>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => handleSendOrderReadyMail(receiptOrder, "gmail")}>Gmail</button>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => handleSendOrderReadyMail(receiptOrder, "copy")}>Copy Mail</button>
+              <button type="button" className="btn btn-success btn-sm" onClick={() => openWhatsAppBill(receiptOrder)}>WhatsApp</button>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => window.print()}>Print / PDF</button>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setReceiptOrderId(null)}>Close</button>
             </div>
           </div>
         </div>
